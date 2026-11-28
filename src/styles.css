@@ -2981,7 +2981,12 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
 .resources-tabs button,
 .resources-import-btn,
 .resource-card > button,
-.resource-audio-preview button {
+.resource-audio-preview button,
+.resources-chips button,
+.resources-collections > button,
+.resources-new-collection button,
+.resource-actions button,
+.resource-collection-btn {
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text-primary);
@@ -2990,7 +2995,8 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   font-size: 0.85rem;
   cursor: pointer;
 }
-.resources-tabs button.active {
+.resources-tabs button.active,
+.resources-chips button.active {
   background: color-mix(in srgb, var(--accent, #00FFD1) 14%, transparent);
   border-color: var(--accent, #00FFD1);
   color: var(--accent, #00FFD1);
@@ -2999,7 +3005,12 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
 .resources-tabs button:disabled,
 .resources-import-btn:disabled,
 .resource-card > button:disabled,
-.resource-audio-preview button:disabled { opacity: 0.45; cursor: default; }
+.resource-audio-preview button:disabled,
+.resources-chips button:disabled,
+.resources-collections > button:disabled,
+.resources-new-collection button:disabled,
+.resource-actions button:disabled,
+.resource-collection-btn:disabled { opacity: 0.45; cursor: default; }
 .resources-status { margin: 8px 0 0; font-size: 0.85rem; }
 .resources-error { margin: 8px 0 0; font-size: 0.85rem; color: #f87171; }
 .resources-hint {
@@ -3024,6 +3035,39 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   min-width: 0;
 }
 .resource-card > button { margin-top: auto; }
+.resources-collections {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 12px;
+}
+.resources-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.resources-new-collection { display: inline-flex; gap: 6px; align-items: center; }
+.resources-new-collection input {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+}
+.resource-actions { display: flex; gap: 6px; margin-top: auto; }
+.resource-actions button { flex: 1; }
+.resource-collection-select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+  width: 100%;
+}
+.resources-footer {
+  margin: 12px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary, #94a3b8);
+}
 .resource-lut-strip {
   width: 100%;
   height: 56px;
