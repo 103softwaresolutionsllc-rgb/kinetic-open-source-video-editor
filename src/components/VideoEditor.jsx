@@ -49,6 +49,8 @@ import {
 
 // Integrated components
 import AudioMixer from './AudioMixer.jsx';
+import NodeGraphPanel from './NodeGraphPanel.jsx';
+import { createDefaultNodeGraph } from '../nodes/nodeGraphModel.js';
 import PreviewCompositor from './PreviewCompositor.jsx';
 import CropTool from './CropTool.jsx';
 import ExportPresets from './ExportPresets.jsx';
@@ -81,6 +83,8 @@ export default function VideoEditor() {
   const [cropImage, setCropImage] = useState(null);
   const [exportProgressLocal, setExportProgressLocal] = useState(0);
   const [isExportingLocal, setIsExportingLocal] = useState(false);
+  const [nodeGraph, setNodeGraph] = useState(() => createDefaultNodeGraph());
+  const [nodeGraphOpen, setNodeGraphOpen] = useState(false);
 
   const { ffmpeg, fetchFile, loaded, progress, load, terminate } = useFFmpeg();
 
@@ -137,6 +141,26 @@ export default function VideoEditor() {
 
   const audioClips = useMemo(
     () => getOrderedAudioClips(layers),
+    [layers]
+  );
+
+  // Flat list of the project's video/image clips for the node graph's
+  // Read nodes (audio clips can't be composited as pictures).
+  const nodeMediaSources = useMemo(
+    () =>
+      layers.flatMap((layer) =>
+        layer.clips
+          .filter((clip) => clip.type === 'video' || clip.type === 'image')
+          .map((clip) => ({
+            id: clip.id,
+            name: clip.name,
+            type: clip.type,
+            url: clip.url,
+            file: clip.file,
+            duration: clip.duration,
+            thumbnail: clip.thumbnail,
+          }))
+      ),
     [layers]
   );
 
@@ -380,6 +404,7 @@ export default function VideoEditor() {
       });
       setTextOverlays(project.textOverlays ?? []);
       setBrandSettings(project.brandSettings ?? null);
+      setNodeGraph(project.nodeGraph ?? createDefaultNodeGraph());
       setPreviewClipId(null);
       previewIsAudioRef.current = false;
       setMessage(statusMessage);
@@ -399,13 +424,13 @@ export default function VideoEditor() {
 
   const saveProject = useCallback(async () => {
     try {
-      await exportProjectFile({ layers, textOverlays, brandSettings });
+      await exportProjectFile({ layers, textOverlays, brandSettings, nodeGraph });
       setMessage('💾 Project file saved to your downloads. Nothing was stored on this site.');
     } catch (err) {
       console.error(err);
       setMessage(`❌ Save failed: ${err.message}`);
     }
-  }, [layers, textOverlays, brandSettings]);
+  }, [layers, textOverlays, brandSettings, nodeGraph]);
 
   const downloadProject = saveProject;
 
@@ -433,6 +458,7 @@ export default function VideoEditor() {
     clearTimeline();
     setTextOverlays([]);
     setBrandSettings(null);
+    setNodeGraph(createDefaultNodeGraph());
     setPreviewClipId(null);
     previewIsAudioRef.current = false;
     setMessage('Session cleared. Nothing remains in this browser for the next visitor.');
@@ -1238,6 +1264,14 @@ export default function VideoEditor() {
         <button
           type="button"
           className="toolbar-export-btn"
+          onClick={() => setNodeGraphOpen((v) => !v)}
+          aria-pressed={nodeGraphOpen}
+        >
+          🔀 Node Graph
+        </button>
+        <button
+          type="button"
+          className="toolbar-export-btn"
           onClick={() => setExportOpen((v) => !v)}
           aria-pressed={exportOpen}
         >
@@ -1719,6 +1753,14 @@ export default function VideoEditor() {
           </aside>
         )}
       </div>
+
+      {nodeGraphOpen && (
+        <NodeGraphPanel
+          graph={nodeGraph}
+          onGraphChange={setNodeGraph}
+          mediaSources={nodeMediaSources}
+        />
+      )}
 
       <MultiLayerTimeline
         onSeek={handleTimelineSeek}

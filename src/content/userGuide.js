@@ -38,6 +38,19 @@ export const USER_GUIDE_STEPS = [
     ],
   },
   {
+    id: 'node-graph',
+    icon: '🔀',
+    title: 'Node Graph',
+    summary: 'Combine clips with a node-based compositor',
+    tips: [
+      'Open **Node Graph** in the editor toolbar to composite clips node by node, like a film VFX tool.',
+      '**Read** nodes bring in a clip, **Grade** adjusts its color (blackpoint, whitepoint, lift, gain, gamma), **Merge** lays one picture over another, and the **Viewer** is the result.',
+      'Drag from a node\'s right edge to the next node\'s left edge to connect them, then click a node to change its settings.',
+      '**Export composite** renders the graph to its own video file. It is video-only for now — the composite has no sound.',
+      'The graph saves with your project file, just like the timeline.',
+    ],
+  },
+  {
     id: 'export',
     icon: '📤',
     title: 'Export & save',
