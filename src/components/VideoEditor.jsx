@@ -24,7 +24,15 @@ import {
   brandSettingsAffectExport,
   buildFadeFilters,
 } from '../utils/exportBranding.js';
-import { buildEffectFilters } from '../utils/videoEffects.js';
+import {
+  buildEffectFilters,
+  resolveClipGrade,
+} from '../utils/videoEffects.js';
+import { getLut, hasLut } from '../services/lutRegistry.js';
+import {
+  buildMixedCubeText,
+  lutExportFileName,
+} from '../utils/lut.js';
 import { mixAudioTrackIntoVideo } from '../utils/exportAudioMix.js';
 import {
   filterExportAudioClips,
@@ -49,6 +57,8 @@ import {
 
 // Integrated components
 import AudioMixer from './AudioMixer.jsx';
+import NodeGraphPanel from './NodeGraphPanel.jsx';
+import { createDefaultNodeGraph } from '../nodes/nodeGraphModel.js';
 import PreviewCompositor from './PreviewCompositor.jsx';
 import CropTool from './CropTool.jsx';
 import ExportPresets from './ExportPresets.jsx';
@@ -81,6 +91,8 @@ export default function VideoEditor() {
   const [cropImage, setCropImage] = useState(null);
   const [exportProgressLocal, setExportProgressLocal] = useState(0);
   const [isExportingLocal, setIsExportingLocal] = useState(false);
+  const [nodeGraph, setNodeGraph] = useState(() => createDefaultNodeGraph());
+  const [nodeGraphOpen, setNodeGraphOpen] = useState(false);
 
   const { ffmpeg, fetchFile, loaded, progress, load, terminate } = useFFmpeg();
 
@@ -137,6 +149,26 @@ export default function VideoEditor() {
 
   const audioClips = useMemo(
     () => getOrderedAudioClips(layers),
+    [layers]
+  );
+
+  // Flat list of the project's video/image clips for the node graph's
+  // Read nodes (audio clips can't be composited as pictures).
+  const nodeMediaSources = useMemo(
+    () =>
+      layers.flatMap((layer) =>
+        layer.clips
+          .filter((clip) => clip.type === 'video' || clip.type === 'image')
+          .map((clip) => ({
+            id: clip.id,
+            name: clip.name,
+            type: clip.type,
+            url: clip.url,
+            file: clip.file,
+            duration: clip.duration,
+            thumbnail: clip.thumbnail,
+          }))
+      ),
     [layers]
   );
 
@@ -380,6 +412,7 @@ export default function VideoEditor() {
       });
       setTextOverlays(project.textOverlays ?? []);
       setBrandSettings(project.brandSettings ?? null);
+      setNodeGraph(project.nodeGraph ?? createDefaultNodeGraph());
       setPreviewClipId(null);
       previewIsAudioRef.current = false;
       setMessage(statusMessage);
@@ -399,13 +432,13 @@ export default function VideoEditor() {
 
   const saveProject = useCallback(async () => {
     try {
-      await exportProjectFile({ layers, textOverlays, brandSettings });
+      await exportProjectFile({ layers, textOverlays, brandSettings, nodeGraph });
       setMessage('💾 Project file saved to your downloads. Nothing was stored on this site.');
     } catch (err) {
       console.error(err);
       setMessage(`❌ Save failed: ${err.message}`);
     }
-  }, [layers, textOverlays, brandSettings]);
+  }, [layers, textOverlays, brandSettings, nodeGraph]);
 
   const downloadProject = saveProject;
 
@@ -433,6 +466,7 @@ export default function VideoEditor() {
     clearTimeline();
     setTextOverlays([]);
     setBrandSettings(null);
+    setNodeGraph(createDefaultNodeGraph());
     setPreviewClipId(null);
     previewIsAudioRef.current = false;
     setMessage('Session cleared. Nothing remains in this browser for the next visitor.');
@@ -820,6 +854,22 @@ export default function VideoEditor() {
       return;
     }
 
+    // LUT preflight: a clip graded with a LUT that isn't loaded in this
+    // session (e.g. a reopened project — LUT data is session-held) must
+    // stop the export here, never render silently without its LUT.
+    for (const clip of videoClips) {
+      const grade = resolveClipGrade(clip);
+      if (grade.lutId && !hasLut(grade.lutId)) {
+        setMessage(
+          `Export stopped: the LUT "${grade.lutName || 'Untitled LUT'}" on ` +
+            `clip "${clip.name || 'Untitled clip'}" isn't loaded in this ` +
+            'session. Re-import it from the clip\'s grade settings, then ' +
+            'export again.'
+        );
+        return;
+      }
+    }
+
     const {
       format = 'mp4',
       resolution = '1920x1080',
@@ -835,6 +885,29 @@ export default function VideoEditor() {
     try {
       setMessage('Loading FFmpeg…');
       await load();
+
+      // Write the LUT files the export chain references (buildEffectFilters
+      // names them via lutExportFileName, so the two can't disagree). At
+      // full intensity the registry's original file goes in verbatim; a
+      // partial intensity writes the mix-baked copy — sampling that LUT
+      // renders exactly the blend the preview shows (see lut.js).
+      const lutFiles = new Map();
+      for (const clip of videoClips) {
+        const grade = resolveClipGrade(clip);
+        if (!grade.lutId) continue;
+        const fileName = lutExportFileName(grade.lutId, grade.lutMix);
+        if (lutFiles.has(fileName)) continue;
+        const entry = getLut(grade.lutId);
+        lutFiles.set(
+          fileName,
+          grade.lutMix >= 1
+            ? entry.cubeText
+            : buildMixedCubeText(entry.parsed, grade.lutMix)
+        );
+      }
+      for (const [fileName, text] of lutFiles) {
+        await ffmpeg.writeFile(fileName, text);
+      }
 
       const segFiles = [];
       const [widthStr, heightStr] = resolution.split('x');
@@ -1235,14 +1308,40 @@ export default function VideoEditor() {
 
       <div className="editor-toolbar">
         <span className="editor-toolbar-title">Editor</span>
-        <button
-          type="button"
-          className="toolbar-export-btn"
-          onClick={() => setExportOpen((v) => !v)}
-          aria-pressed={exportOpen}
-        >
-          📤 Export
-        </button>
+        <div className="editor-toolbar-actions">
+          <button
+            type="button"
+            className="toolbar-graph-btn"
+            onClick={() => setNodeGraphOpen((v) => !v)}
+            aria-pressed={nodeGraphOpen}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M7.3 10.6 16.4 6.4" />
+              <path d="M7.3 13.4 16.4 17.6" />
+              <circle cx="5" cy="12" r="2.4" fill="currentColor" stroke="none" />
+              <circle cx="19" cy="5" r="2.4" fill="currentColor" stroke="none" />
+              <circle cx="19" cy="19" r="2.4" fill="currentColor" stroke="none" />
+            </svg>
+            Node Graph
+          </button>
+          <button
+            type="button"
+            className="toolbar-export-btn"
+            onClick={() => setExportOpen((v) => !v)}
+            aria-pressed={exportOpen}
+          >
+            📤 Export
+          </button>
+        </div>
       </div>
 
       <div className="editor-body">
@@ -1719,6 +1818,14 @@ export default function VideoEditor() {
           </aside>
         )}
       </div>
+
+      {nodeGraphOpen && (
+        <NodeGraphPanel
+          graph={nodeGraph}
+          onGraphChange={setNodeGraph}
+          mediaSources={nodeMediaSources}
+        />
+      )}
 
       <MultiLayerTimeline
         onSeek={handleTimelineSeek}

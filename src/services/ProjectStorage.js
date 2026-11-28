@@ -35,7 +35,7 @@ function collectClips(layers) {
   );
 }
 
-export function buildProjectPayload({ layers, textOverlays, brandSettings }) {
+export function buildProjectPayload({ layers, textOverlays, brandSettings, nodeGraph }) {
   return {
     version: PROJECT_VERSION,
     savedAt: new Date().toISOString(),
@@ -47,6 +47,10 @@ export function buildProjectPayload({ layers, textOverlays, brandSettings }) {
     },
     textOverlays: textOverlays ?? [],
     brandSettings: brandSettings ?? null,
+    // Node graph JSON is stored as-is (React Flow shape); its Read nodes
+    // reference clips by id, and the clips themselves ride along in the
+    // timeline/media above like always.
+    nodeGraph: nodeGraph ?? null,
   };
 }
 
@@ -108,11 +112,11 @@ async function hydrateLayers(db, layers) {
   return hydrated;
 }
 
-export async function saveProjectToStorage({ layers, textOverlays, brandSettings }) {
+export async function saveProjectToStorage({ layers, textOverlays, brandSettings, nodeGraph }) {
   if (!ALLOW_BROWSER_MEDIA_PERSISTENCE) return;
 
   const db = await openDB();
-  const payload = buildProjectPayload({ layers, textOverlays, brandSettings });
+  const payload = buildProjectPayload({ layers, textOverlays, brandSettings, nodeGraph });
 
   await storeMediaBlobs(db, layers);
 
@@ -151,6 +155,7 @@ export async function loadProjectFromStorage() {
     layers,
     textOverlays: payload.textOverlays ?? [],
     brandSettings: payload.brandSettings ?? null,
+    nodeGraph: payload.nodeGraph ?? null,
     savedAt: payload.savedAt,
   };
 }
@@ -196,8 +201,8 @@ function base64ToBlob(base64, mimeType) {
   return new Blob([bytes], { type: mimeType });
 }
 
-export async function exportProjectFile({ layers, textOverlays, brandSettings }) {
-  const payload = buildProjectPayload({ layers, textOverlays, brandSettings });
+export async function exportProjectFile({ layers, textOverlays, brandSettings, nodeGraph }) {
+  const payload = buildProjectPayload({ layers, textOverlays, brandSettings, nodeGraph });
   const media = [];
 
   for (const { clip } of collectClips(layers)) {
@@ -255,6 +260,7 @@ export async function importProjectFile(file) {
     layers,
     textOverlays: bundle.textOverlays ?? [],
     brandSettings: bundle.brandSettings ?? null,
+    nodeGraph: bundle.nodeGraph ?? null,
     savedAt: bundle.savedAt,
   };
 }

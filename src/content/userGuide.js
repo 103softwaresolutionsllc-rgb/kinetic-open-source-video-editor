@@ -38,6 +38,31 @@ export const USER_GUIDE_STEPS = [
     ],
   },
   {
+    id: 'luts',
+    icon: '🎞️',
+    title: 'Color looks (LUTs)',
+    summary: 'Apply a ready-made .cube color look to a clip',
+    tips: [
+      'A LUT is a ready-made color look saved as a **.cube** file — the same kind used by film and photo tools.',
+      'Select a video clip, then use **LUT → Import LUT (.cube)** in the **Properties** panel to apply one.',
+      'Drag **Intensity** to blend the look from subtle to full strength. The preview and the export render the same result.',
+      'LUT files are kept for this session only, like your clips. If you reopen a project and a clip names a LUT that isn\'t loaded, re-import it from that clip\'s grade settings — the export will remind you rather than render without it.',
+    ],
+  },
+  {
+    id: 'node-graph',
+    icon: '🔀',
+    title: 'Node Graph',
+    summary: 'Combine clips with a node-based compositor',
+    tips: [
+      'Open **Node Graph** in the editor toolbar to composite clips node by node, like a film VFX tool.',
+      '**Read** nodes bring in a clip, **Grade** adjusts its color (blackpoint, whitepoint, lift, gain, gamma), **Merge** lays one picture over another, and the **Viewer** is the result.',
+      'Drag from a node\'s right edge to the next node\'s left edge to connect them, then click a node to change its settings.',
+      '**Export composite** renders the graph to its own video file. It is video-only for now — the composite has no sound.',
+      'The graph saves with your project file, just like the timeline.',
+    ],
+  },
+  {
     id: 'export',
     icon: '📤',
     title: 'Export & save',

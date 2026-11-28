@@ -4,13 +4,17 @@
 // resolved grade, same operation order:
 //
 //   neon (brand glow, preview-only) → user eq → desaturate | matrix →
-//   colorbalance → preset eq → vignette (in YUV, like FFmpeg)
+//   colorbalance → preset eq → vignette (in YUV, like FFmpeg) → LUT
 //
 // applyGradeShaderModel() in videoEffects.js is a line-for-line JS
 // transliteration of this shader; scripts/verify-grade-parity.mjs compares
 // both against real FFmpeg output and asserts the shared constants below
 // (luma weights, sepia matrix, colorbalance trapezoids, eq pivot) stay in
-// sync between the two files. Change them together.
+// sync between the two files. Change them together. The LUT stage is the
+// exception to the FFmpeg comparison: it is verified against the float
+// reference sampler by scripts/verify-lut.mjs (via the JS mirror in
+// src/render/lutAtlas.js), because the atlas it samples is packed from
+// the same lattice the export's lut3d filter reads.
 
 export const VERTEX_SHADER = `
 attribute vec2 aPos;
@@ -42,6 +46,17 @@ uniform float uDesaturate;
 uniform float uVignette;
 uniform float uNeon;
 uniform mat3 uNeonHue;
+
+// LUT stage (LUT Phase 1): the 3D LUT packed into a 2D atlas by
+// src/render/lutAtlas.js — blue slices side by side, atlas is
+// size² × size texels. uLutDomainMin/Max map the input color into the
+// lattice's coordinate space, exactly as sampleLut() does in JS.
+uniform sampler2D uLutAtlas;
+uniform float uLutSize;
+uniform float uLutMix;
+uniform float uLutEnabled;
+uniform vec3 uLutDomainMin;
+uniform vec3 uLutDomainMax;
 
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 const vec3 LUMA709 = vec3(0.213, 0.715, 0.072);
@@ -106,6 +121,32 @@ vec3 applyNeon(vec3 c) {
   return c;
 }
 
+// Manual trilinear sampling of the packed atlas: hardware bilinear
+// filtering interpolates red/green inside each blue slice (the UVs are
+// texel-center aligned), and the two slices bracketing the blue
+// coordinate are mixed by its fraction. Same math as sampleLutAtlas()
+// in lutAtlas.js and FFmpeg's lut3d with interp=trilinear.
+vec3 applyLut(vec3 c) {
+  vec3 range = max(uLutDomainMax - uLutDomainMin, vec3(0.000001));
+  vec3 t = clamp((c - uLutDomainMin) / range, 0.0, 1.0);
+  float n = uLutSize;
+  vec3 scaled = t * (n - 1.0);
+  float b0 = floor(scaled.b);
+  float b1 = min(b0 + 1.0, n - 1.0);
+  float fb = scaled.b - b0;
+  vec2 uv0 = vec2(
+    (b0 * n + scaled.r + 0.5) / (n * n),
+    (scaled.g + 0.5) / n
+  );
+  vec2 uv1 = vec2(
+    (b1 * n + scaled.r + 0.5) / (n * n),
+    (scaled.g + 0.5) / n
+  );
+  vec3 s0 = texture2D(uLutAtlas, uv0).rgb;
+  vec3 s1 = texture2D(uLutAtlas, uv1).rgb;
+  return mix(s0, s1, fb);
+}
+
 void main() {
   vec3 c = texture2D(uVideo, vUv).rgb;
 
@@ -143,6 +184,16 @@ void main() {
     yuv.y = 127.0 + (yuv.y - 127.0) * f;
     yuv.z = 127.0 + (yuv.z - 127.0) * f;
     c = yuvToRgb(yuv);
+  }
+
+  // LUT last, matching the export chain (lut3d after vignette). The
+  // blend by uLutMix is the intensity control; the export bakes the
+  // same blend into its LUT file, so the two stay identical. The
+  // export graph materializes uint8 RGB before lut3d, so the blend
+  // starts from the clamped color here too.
+  if (uLutEnabled > 0.5) {
+    vec3 base = clamp(c, 0.0, 1.0);
+    c = mix(base, applyLut(base), uLutMix);
   }
 
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);

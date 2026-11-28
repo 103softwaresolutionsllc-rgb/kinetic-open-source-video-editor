@@ -30,7 +30,17 @@
 //     an RGB multiply (that is why exported vignettes tint saturated
 //     colors slightly; the shader reproduces the same behavior).
 // Known residual deltas vs FFmpeg are listed in the parity harness header.
+//
+// LUTs (Phase 1 of the LUT plan) join this same model: resolveClipGrade()
+// carries a clip's lutId/lutName/lutMix, buildGradeUniforms() hands the
+// preview the registry entry to sample, and buildEffectFilters() appends
+// FFmpeg's lut3d (interp=trilinear — the preview's atlas sampler runs the
+// same trilinear math; see src/utils/lut.js). LUT data itself is
+// session-held in src/services/lutRegistry.js; only id/name/mix persist.
 // ─────────────────────────────────────────────────────────────────────────────
+
+import { getLut } from '../services/lutRegistry.js';
+import { clampLutMix, lutExportFileName, sampleLut } from './lut.js';
 
 export const EFFECT_PRESETS = [
   { id: 'none', label: 'None' },
@@ -47,6 +57,9 @@ export const NEUTRAL_GRADE = {
   brightness: 0,
   contrast: 1,
   saturation: 1,
+  lutId: null,
+  lutName: null,
+  lutMix: 1,
 };
 
 // Sepia as an FFmpeg colorchannelmixer matrix, row-major (rows = R, G, B out).
@@ -112,6 +125,11 @@ export function resolveClipGrade(clip) {
       stored?.saturation ?? clip.saturation,
       NEUTRAL_GRADE.saturation
     ),
+    lutId: stored?.lutId ?? clip.lutId ?? NEUTRAL_GRADE.lutId,
+    lutName: stored?.lutName ?? clip.lutName ?? NEUTRAL_GRADE.lutName,
+    lutMix: clampLutMix(
+      finiteOr(stored?.lutMix ?? clip.lutMix, NEUTRAL_GRADE.lutMix)
+    ),
   };
 }
 
@@ -150,7 +168,8 @@ function eqFilterString(eq) {
 
 /**
  * FFmpeg filter strings for a clip's grade, in application order:
- * user eq → preset (desaturate / matrix / colorbalance / eq) → vignette.
+ * user eq → preset (desaturate / matrix / colorbalance / eq) → vignette
+ * → lut3d (when a LUT is set on the clip).
  *
  * Behavior change vs v1.0.0, by design: the user's brightness/contrast/
  * saturation sliders now apply on top of EVERY preset. The old code silently
@@ -191,6 +210,19 @@ export function buildEffectFilters(clip) {
     filters.push(`vignette=${fmtNum(layer.vignette)}`);
   }
 
+  // LUT last, after the whole grade chain — the preview's shader applies
+  // it in the same position. Emitted whenever a LUT is set on the clip,
+  // whether or not this session has it loaded: the export preflight in
+  // VideoEditor stops the export in that case, so reaching the encoder
+  // with a lutId guarantees the named file was written to the FFmpeg FS.
+  // A partial intensity is baked into that file (see lutExportFileName /
+  // buildMixedCubeText in lut.js), which is why the name depends on mix.
+  if (grade.lutId) {
+    filters.push(
+      `lut3d=file='${lutExportFileName(grade.lutId, grade.lutMix)}':interp=trilinear`
+    );
+  }
+
   return filters;
 }
 
@@ -205,6 +237,12 @@ export function buildEffectFilters(clip) {
 export function buildGradeUniforms(clip, { neon = false } = {}) {
   const grade = resolveClipGrade(clip);
   const layer = getPresetLayer(grade.preset);
+  // The LUT hand-off: `id` keys the compositor's atlas cache, `parsed`
+  // is the registry's lattice for the JS models below, and `loaded`
+  // distinguishes "no LUT" from "LUT set but not in this session" — the
+  // latter renders ungraded-by-LUT in the preview WITH a visible note,
+  // and stops the export (see the preflight in VideoEditor).
+  const lutEntry = grade.lutId ? getLut(grade.lutId) : null;
   return {
     eqUser: [grade.brightness, grade.contrast, grade.saturation],
     eqPreset: [layer.eq.brightness, layer.eq.contrast, layer.eq.saturation],
@@ -213,6 +251,15 @@ export function buildGradeUniforms(clip, { neon = false } = {}) {
     desaturate: layer.desaturate,
     vignette: layer.vignette,
     neon: Boolean(neon),
+    lut: grade.lutId
+      ? {
+          id: grade.lutId,
+          name: grade.lutName,
+          mix: grade.lutMix,
+          loaded: Boolean(lutEntry),
+          parsed: lutEntry?.parsed ?? null,
+        }
+      : null,
   };
 }
 
@@ -308,6 +355,23 @@ export function applyGradeFfmpegModel(rgb, uniforms, vignetteR = 0) {
     y *= f;
     u = 127 + (u - 127) * f;
     v = 127 + (v - 127) * f;
+  }
+
+  if (uniforms.lut?.parsed) {
+    // lut3d runs in RGB once the graph materializes uint8, after the
+    // vignette. The model samples the float lattice and blends by the
+    // intensity; the real chain bakes that blend into the LUT file
+    // instead (buildMixedCubeText), which is the same result.
+    let rgb = yuv601LimitedToRgb([y, u, v]).map(clamp255);
+    const s = sampleLut(
+      uniforms.lut.parsed,
+      rgb[0] / 255,
+      rgb[1] / 255,
+      rgb[2] / 255
+    );
+    const m = uniforms.lut.mix;
+    rgb = rgb.map((v, i) => v + (s[i] * 255 - v) * m);
+    return rgb.map(clamp255);
   }
 
   return yuv601LimitedToRgb([y, u, v]).map(clamp255);
@@ -412,6 +476,22 @@ export function applyGradeShaderModel(rgb, uniforms, vignetteR = 0) {
     u = 127 + (u - 127) * f;
     v = 127 + (v - 127) * f;
     [r, g, b] = yuv601LimitedToRgb([y, u, v]).map((x) => x / 255);
+  }
+
+  if (uniforms.lut?.parsed) {
+    // The shader samples the 8-bit atlas packed from this lattice
+    // (src/render/lutAtlas.js); the model samples the float lattice.
+    // They agree to ~1 LSB — scripts/verify-lut.mjs asserts the bound.
+    // Like the shader, the blend starts from the clamped color (the
+    // export graph materializes uint8 RGB before lut3d).
+    r = Math.min(1, Math.max(0, r));
+    g = Math.min(1, Math.max(0, g));
+    b = Math.min(1, Math.max(0, b));
+    const s = sampleLut(uniforms.lut.parsed, r, g, b);
+    const m = uniforms.lut.mix;
+    r = r + (s[0] - r) * m;
+    g = g + (s[1] - g) * m;
+    b = b + (s[2] - b) * m;
   }
 
   return [r, g, b].map((x) => clamp255(x * 255));

@@ -677,6 +677,24 @@ button.primary:hover:not(:disabled) {
   object-fit: contain;
   pointer-events: none;
 }
+/* Visible note when the previewed clip's LUT isn't loaded in this
+   session (LUT Phase 1): the preview renders without the LUT, and says
+   so — never a silent difference from what the clip's grade specifies. */
+.preview-lut-note {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 12;
+  background: rgba(20, 16, 4, 0.88);
+  border: 1px solid #b5892e;
+  color: #f5d78e;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  pointer-events: none;
+}
 .video-editor .editor-preview.playing {
   border-color: transparent;
 }
@@ -2615,6 +2633,36 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   outline-offset: 2px;
   filter: brightness(1.1);
 }
+.video-editor .editor-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* The Node Graph toggle is a panel switch, not a primary action, so it
+   gets a quiet outline style instead of Export's solid accent fill —
+   wearing the same fill made the two buttons read as duplicates. */
+.video-editor .toolbar-graph-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  color: var(--text-secondary, #94a3b8);
+  border: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.video-editor .toolbar-graph-btn:hover {
+  color: var(--text, #e2e8f0);
+  border-color: var(--accent, #00FFD1);
+}
+.video-editor .toolbar-graph-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent, #00FFD1) 14%, transparent);
+  border-color: var(--accent, #00FFD1);
+  color: var(--accent, #00FFD1);
+}
 .video-editor .bin-panel {
   border-right: 1px solid var(--border);
   padding-right: 20px;
@@ -2675,6 +2723,33 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
 .video-editor .inspector-group select,
 .video-editor .inspector-group input[type="range"] { width: 100%; }
 .video-editor .inspector-note { color: var(--text-secondary, #94a3b8); }
+/* LUT row in the inspector grade section (LUT Phase 1). */
+.video-editor .inspector-lut-name {
+  font-size: 0.9rem;
+  margin-bottom: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.video-editor .inspector-lut-actions { display: flex; gap: 8px; }
+.video-editor .inspector-lut-actions button,
+.video-editor .inspector-group > button {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: inherit;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.video-editor .inspector-lut-actions button:hover,
+.video-editor .inspector-group > button:hover { border-color: var(--accent, #00FFD1); }
+.video-editor .inspector-warning {
+  color: #f5d78e;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  margin-bottom: 8px;
+}
 
 /* ── R3: locked timeline tracks ────────────────────────────────── */
 .timeline-layer.locked .layer-content { opacity: 0.55; }
@@ -2737,6 +2812,127 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
 @media (pointer: coarse) {
   .header-menu > button { min-height: 44px; }
   .video-editor .toolbar-export-btn { min-height: 44px; padding: 10px 20px; }
+  .video-editor .toolbar-graph-btn { min-height: 44px; padding: 10px 16px; }
   .layer-header button { min-width: 36px; min-height: 36px; }
   .export-panel-close { min-width: 44px; min-height: 44px; }
+}
+
+/* ── Node Graph panel (Node Graph v1) ─────────────────────────────────── */
+.node-graph-panel {
+  margin: 12px 16px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px 14px;
+}
+.node-graph-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.node-graph-header h3 { margin: 0; font-size: 1rem; }
+.node-graph-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.node-graph-actions button,
+.node-graph-export-btn,
+.ng-small-btn {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.node-graph-actions button:disabled { opacity: 0.45; cursor: default; }
+.node-graph-export { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.node-graph-export-btn {
+  background: var(--accent-grad);
+  border: none;
+  color: #fff;
+  font-weight: 600;
+}
+.node-graph-export-btn:disabled { opacity: 0.6; cursor: default; }
+.node-graph-status { margin: 8px 0 0; font-size: 0.85rem; }
+.node-graph-problem { margin: 8px 0 0; font-size: 0.85rem; color: #f87171; }
+.node-graph-note { margin: 8px 0 0; font-size: 0.82rem; color: var(--accent-2); }
+.node-graph-body {
+  display: flex;
+  gap: 14px;
+  margin-top: 10px;
+}
+.node-graph-canvas {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 380px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #10141f;
+}
+.node-graph-side {
+  flex: 0 0 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.node-graph-viewer {
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+}
+.node-graph-viewer canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.node-graph-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.node-graph-transport button {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 6px;
+  width: 36px;
+  height: 30px;
+  cursor: pointer;
+}
+.node-graph-transport input[type="range"] { flex: 1; }
+.node-graph-properties {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  overflow-y: auto;
+  max-height: 190px;
+}
+.node-graph-properties h4 { margin: 0 0 8px; font-size: 0.9rem; }
+.ng-muted { color: var(--text-secondary, #94a3b8); font-size: 0.82rem; margin: 0; }
+.ng-select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+}
+.ng-slider-row { margin-bottom: 8px; }
+.ng-slider-row label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  margin-bottom: 2px;
+}
+.ng-slider-row input[type="range"] { width: 100%; }
+.ng-value { color: var(--accent-2); font-variant-numeric: tabular-nums; }
+.ng-time { font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 900px) {
+  .node-graph-body { flex-direction: column; }
+  .node-graph-side { flex: 1 1 auto; }
 }
