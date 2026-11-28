@@ -48,7 +48,9 @@ export const USER_GUIDE_STEPS = [
       'Drag **Intensity** in Properties to blend a look from subtle to full strength. The preview and the export render the same result.',
       '**Add to timeline** works differently from Apply: it puts an overlay or a sound on the timeline as an ordinary clip. Overlays are transparent layers — merge one over a clip in the **Node Graph** to lay it over your footage.',
       'Each shelf tab has its own **Import** button (.cube files, videos, audio). The SFX shelf holds only sounds you import — none are bundled yet.',
-      'Imported items and LUT files are kept for this session only, like your clips. If you reopen a project and a clip names a LUT that isn\'t loaded, re-import it from that clip\'s grade settings — the export will remind you rather than render without it.',
+      'Imported items are **kept between visits on this browser, on this device** — they don\'t follow you to another browser or device. Press **Remove** on an imported item to delete its stored copy. (Your clips and project media are never kept — closing the tab still wipes those.)',
+      'Group looks into **collections** in the LUTs tab: press **New collection**, name it, then use **Add to collection** on any LUT card, and filter the shelf with the chips above the cards. Deleting a collection removes only the grouping — the LUTs stay on the shelf.',
+      'The browser can reclaim the space stored items use, for example when the device runs low on room. If that happens, the item simply leaves the shelf. And if you reopen a project whose clip names a LUT that isn\'t loaded, re-import it from that clip\'s grade settings — the export will remind you rather than render without it.',
     ],
   },
   {
