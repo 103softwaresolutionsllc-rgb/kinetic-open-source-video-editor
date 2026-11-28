@@ -224,6 +224,8 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
   const { ffmpeg, fetchFile, progress, load } = useFFmpeg();
 
   const canvasRef = useRef(null);
+  const canvasWrapRef = useRef(null);
+  const flowInstanceRef = useRef(null);
   const rendererRef = useRef(null);
   const lastSyncedRef = useRef(JSON.stringify(stripGraph(graph.nodes, graph.edges)));
   // The export reads the graph through a ref so it always compiles the
@@ -260,6 +262,26 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
       setEdges(graph.edges);
     }
   }, [graph, setNodes, setEdges]);
+
+  // Refit when the canvas box changes size materially (phone rotation,
+  // the editor re-stacking into its narrow layout). The mount-time fit
+  // alone left the right-hand nodes off-screen on narrow screens:
+  // fitView's default zoom floor (0.5) is too high to fit a four-node
+  // chain into a phone-width canvas, so the fit options lower it.
+  useEffect(() => {
+    const wrap = canvasWrapRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return undefined;
+    let lastWidth = wrap.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const width = wrap.clientWidth;
+      if (Math.abs(width - lastWidth) > 40) {
+        lastWidth = width;
+        flowInstanceRef.current?.fitView({ padding: 0.12, minZoom: 0.15 });
+      }
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, []);
 
   // ── Preview renderer ────────────────────────────────────────────────────
   useEffect(() => {
@@ -617,7 +639,7 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
       )}
 
       <div className="node-graph-body">
-        <div className="node-graph-canvas">
+        <div className="node-graph-canvas" ref={canvasWrapRef}>
           <MediaSourcesContext.Provider value={mediaSources}>
             <ReactFlow
               nodes={nodes}
@@ -634,6 +656,11 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
               deleteKeyCode={['Backspace', 'Delete']}
               colorMode="dark"
               fitView
+              fitViewOptions={{ padding: 0.12, minZoom: 0.15 }}
+              minZoom={0.15}
+              onInit={(instance) => {
+                flowInstanceRef.current = instance;
+              }}
               proOptions={{ hideAttribution: false }}
             >
               <Background color="#2D3748" gap={20} />
