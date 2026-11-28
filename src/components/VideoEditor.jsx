@@ -24,7 +24,15 @@ import {
   brandSettingsAffectExport,
   buildFadeFilters,
 } from '../utils/exportBranding.js';
-import { buildEffectFilters } from '../utils/videoEffects.js';
+import {
+  buildEffectFilters,
+  resolveClipGrade,
+} from '../utils/videoEffects.js';
+import { getLut, hasLut } from '../services/lutRegistry.js';
+import {
+  buildMixedCubeText,
+  lutExportFileName,
+} from '../utils/lut.js';
 import { mixAudioTrackIntoVideo } from '../utils/exportAudioMix.js';
 import {
   filterExportAudioClips,
@@ -846,6 +854,22 @@ export default function VideoEditor() {
       return;
     }
 
+    // LUT preflight: a clip graded with a LUT that isn't loaded in this
+    // session (e.g. a reopened project — LUT data is session-held) must
+    // stop the export here, never render silently without its LUT.
+    for (const clip of videoClips) {
+      const grade = resolveClipGrade(clip);
+      if (grade.lutId && !hasLut(grade.lutId)) {
+        setMessage(
+          `Export stopped: the LUT "${grade.lutName || 'Untitled LUT'}" on ` +
+            `clip "${clip.name || 'Untitled clip'}" isn't loaded in this ` +
+            'session. Re-import it from the clip\'s grade settings, then ' +
+            'export again.'
+        );
+        return;
+      }
+    }
+
     const {
       format = 'mp4',
       resolution = '1920x1080',
@@ -861,6 +885,29 @@ export default function VideoEditor() {
     try {
       setMessage('Loading FFmpeg…');
       await load();
+
+      // Write the LUT files the export chain references (buildEffectFilters
+      // names them via lutExportFileName, so the two can't disagree). At
+      // full intensity the registry's original file goes in verbatim; a
+      // partial intensity writes the mix-baked copy — sampling that LUT
+      // renders exactly the blend the preview shows (see lut.js).
+      const lutFiles = new Map();
+      for (const clip of videoClips) {
+        const grade = resolveClipGrade(clip);
+        if (!grade.lutId) continue;
+        const fileName = lutExportFileName(grade.lutId, grade.lutMix);
+        if (lutFiles.has(fileName)) continue;
+        const entry = getLut(grade.lutId);
+        lutFiles.set(
+          fileName,
+          grade.lutMix >= 1
+            ? entry.cubeText
+            : buildMixedCubeText(entry.parsed, grade.lutMix)
+        );
+      }
+      for (const [fileName, text] of lutFiles) {
+        await ffmpeg.writeFile(fileName, text);
+      }
 
       const segFiles = [];
       const [widthStr, heightStr] = resolution.split('x');

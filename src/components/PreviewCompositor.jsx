@@ -16,6 +16,8 @@ import {
   getPreviewEffectFilter,
 } from '../utils/videoEffects.js';
 import { createGradeRenderer } from '../render/glGradeRenderer.js';
+import { buildLutAtlas } from '../render/lutAtlas.js';
+import { getLut } from '../services/lutRegistry.js';
 
 // Preview render paths (Phase 1, OpenShot-parity plan §3):
 //   • WebGL path (default): the <video> element is only the decode engine;
@@ -119,11 +121,25 @@ export default function PreviewCompositor({
     );
   }, []);
 
+  // Which LUT id the renderer's atlas texture currently holds. The
+  // atlas is rebuilt only when the loaded LUT's id changes — mix and
+  // grade changes flow through uniforms, not the texture.
+  const uploadedLutRef = useRef({ id: null });
+
   const draw = useCallback(() => {
     const renderer = rendererRef.current;
     const video = videoRef?.current;
     if (!renderer || !video) return;
     if (video.readyState < 2 || !video.videoWidth) return;
+
+    const lut = uniformsRef.current.lut;
+    const wantLutId = lut?.loaded ? lut.id : null;
+    if (uploadedLutRef.current.id !== wantLutId) {
+      uploadedLutRef.current.id = wantLutId;
+      const entry = wantLutId ? getLut(wantLutId) : null;
+      renderer.setLutAtlas(entry ? buildLutAtlas(entry.parsed) : null);
+    }
+
     renderer.draw(video, uniformsRef.current, cropUvRef.current);
   }, [videoRef]);
 
@@ -138,6 +154,9 @@ export default function PreviewCompositor({
       return;
     }
     rendererRef.current = renderer;
+    // A fresh renderer has no LUT atlas uploaded; force the next draw
+    // to sync it (a sentinel no real LUT id can equal).
+    uploadedLutRef.current.id = '__renderer_reset__';
     applySize(renderer);
     draw();
 
@@ -262,6 +281,14 @@ export default function PreviewCompositor({
                   }
             }
           />
+        )}
+
+        {uniforms.lut && !uniforms.lut.loaded && (
+          <div className="preview-lut-note" role="note">
+            The LUT “{uniforms.lut.name || 'Untitled LUT'}” isn't loaded in
+            this session, so this preview is showing without it.
+            Re-import it from the clip's grade settings to see it here.
+          </div>
         )}
 
         {visibleTexts.map((text) => (

@@ -25,6 +25,12 @@ const UNIFORMS = [
   'uVignette',
   'uNeon',
   'uNeonHue',
+  'uLutAtlas',
+  'uLutSize',
+  'uLutMix',
+  'uLutEnabled',
+  'uLutDomainMin',
+  'uLutDomainMax',
 ];
 
 function compileShader(gl, type, source) {
@@ -117,6 +123,47 @@ class GlGradeRenderer {
       false,
       hueRotateMatrixColumnMajor(285)
     );
+
+    // LUT atlas texture lives on unit 1 (the video owns unit 0). It is
+    // uploaded lazily by setLutAtlas() when the previewed clip's LUT
+    // changes; this.lutAtlas stays null while no LUT is active.
+    this.lutTexture = gl.createTexture();
+    this.lutAtlas = null;
+    gl.uniform1i(this.uniforms.uLutAtlas, 1);
+    gl.uniform1f(this.uniforms.uLutEnabled, 0);
+  }
+
+  /**
+   * Upload a packed LUT atlas (from buildLutAtlas in lutAtlas.js), or
+   * clear it with null. The video upload path relies on
+   * UNPACK_FLIP_Y_WEBGL being set; the atlas is stored unflipped (its
+   * row order already matches the shader's UV math), so flip is turned
+   * off for this upload and restored immediately after.
+   */
+  setLutAtlas(atlas) {
+    const gl = this.gl;
+    this.lutAtlas = atlas;
+    if (!atlas) return;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      atlas.width,
+      atlas.height,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      atlas.data
+    );
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   setSize(width, height) {
@@ -158,6 +205,23 @@ class GlGradeRenderer {
     gl.uniform1f(this.uniforms.uVignette, uniforms.vignette || 0);
     gl.uniform1f(this.uniforms.uNeon, uniforms.neon ? 1 : 0);
 
+    // LUT stage: enabled only when the clip's LUT is loaded in this
+    // session AND its atlas has been uploaded via setLutAtlas() (the
+    // compositor keeps the two in sync). A set-but-unloaded LUT leaves
+    // the stage off and is surfaced by the compositor's visible note —
+    // never silently treated as "no LUT".
+    const lutActive = Boolean(uniforms.lut?.loaded && this.lutAtlas);
+    gl.uniform1f(this.uniforms.uLutEnabled, lutActive ? 1 : 0);
+    if (lutActive) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1f(this.uniforms.uLutSize, this.lutAtlas.size);
+      gl.uniform1f(this.uniforms.uLutMix, uniforms.lut.mix);
+      gl.uniform3fv(this.uniforms.uLutDomainMin, this.lutAtlas.domainMin);
+      gl.uniform3fv(this.uniforms.uLutDomainMax, this.lutAtlas.domainMax);
+    }
+
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.enableVertexAttribArray(this.aPos);
     gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
@@ -167,6 +231,7 @@ class GlGradeRenderer {
   dispose() {
     const gl = this.gl;
     gl.deleteTexture(this.texture);
+    gl.deleteTexture(this.lutTexture);
     gl.deleteBuffer(this.buffer);
     gl.deleteProgram(this.program);
     gl.getExtension('WEBGL_lose_context')?.loseContext();

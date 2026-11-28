@@ -38,6 +38,18 @@ export const USER_GUIDE_STEPS = [
     ],
   },
   {
+    id: 'luts',
+    icon: '🎞️',
+    title: 'Color looks (LUTs)',
+    summary: 'Apply a ready-made .cube color look to a clip',
+    tips: [
+      'A LUT is a ready-made color look saved as a **.cube** file — the same kind used by film and photo tools.',
+      'Select a video clip, then use **LUT → Import LUT (.cube)** in the **Properties** panel to apply one.',
+      'Drag **Intensity** to blend the look from subtle to full strength. The preview and the export render the same result.',
+      'LUT files are kept for this session only, like your clips. If you reopen a project and a clip names a LUT that isn\'t loaded, re-import it from that clip\'s grade settings — the export will remind you rather than render without it.',
+    ],
+  },
+  {
     id: 'node-graph',
     icon: '🔀',
     title: 'Node Graph',

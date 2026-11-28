@@ -677,6 +677,24 @@ button.primary:hover:not(:disabled) {
   object-fit: contain;
   pointer-events: none;
 }
+/* Visible note when the previewed clip's LUT isn't loaded in this
+   session (LUT Phase 1): the preview renders without the LUT, and says
+   so — never a silent difference from what the clip's grade specifies. */
+.preview-lut-note {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 12;
+  background: rgba(20, 16, 4, 0.88);
+  border: 1px solid #b5892e;
+  color: #f5d78e;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  pointer-events: none;
+}
 .video-editor .editor-preview.playing {
   border-color: transparent;
 }
@@ -2705,6 +2723,33 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
 .video-editor .inspector-group select,
 .video-editor .inspector-group input[type="range"] { width: 100%; }
 .video-editor .inspector-note { color: var(--text-secondary, #94a3b8); }
+/* LUT row in the inspector grade section (LUT Phase 1). */
+.video-editor .inspector-lut-name {
+  font-size: 0.9rem;
+  margin-bottom: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.video-editor .inspector-lut-actions { display: flex; gap: 8px; }
+.video-editor .inspector-lut-actions button,
+.video-editor .inspector-group > button {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: inherit;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.video-editor .inspector-lut-actions button:hover,
+.video-editor .inspector-group > button:hover { border-color: var(--accent, #00FFD1); }
+.video-editor .inspector-warning {
+  color: #f5d78e;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  margin-bottom: 8px;
+}
 
 /* ── R3: locked timeline tracks ────────────────────────────────── */
 .timeline-layer.locked .layer-content { opacity: 0.55; }
