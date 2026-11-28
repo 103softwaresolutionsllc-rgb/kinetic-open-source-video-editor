@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   STARTER_LUTS,
   STARTER_OVERLAYS,
+  STARTER_SFX,
   lutAssetUrl,
   overlayAssetUrl,
+  sfxAssetUrl,
   addImportedItem,
   listImportedItems,
   bootstrapShelf,
@@ -33,9 +35,11 @@ import { isAudioFile, isVideoFile } from '../utils/clipTimeline.js';
 //     (via onAddMedia), the exact path the file pickers use — overlays
 //     land on the video layer, sounds on the audio layer.
 //   • Starter LUTs are fetched from public/assets and registered in the
-//     session LUT registry like any imported .cube; starter overlays are
-//     fetched and turned into Files. Imported items join the store in
-//     resourcesCatalog.js and behave identically.
+//     session LUT registry like any imported .cube; starter overlays and
+//     starter sounds are fetched and turned into Files. Starter sounds
+//     (Phase 4) preview through the same SfxCard <audio> path as imported
+//     ones. Imported items join the store in resourcesCatalog.js and
+//     behave identically.
 //   • Since Phase 3b, imported items are also kept between visits by
 //     shelfStorage.js (files in the browser's file store — see that
 //     module for the rules) and restored by bootstrapShelf(); LUTs can
@@ -128,7 +132,11 @@ function importedBlurb(item) {
     : 'Imported — here for this session.';
 }
 
-function SfxCard({ item, onAdd, adding, onRemove }) {
+// One card (and one <audio> player path) for every sound on the shelf:
+// bundled starters pass their asset URL and no onRemove (starters ship
+// with the app and can't be removed); imported sounds pass their object
+// URL, the kept/session-only blurb, and a Remove handler.
+function SfxCard({ name, url, blurb, onAdd, adding, onRemove }) {
   const audioRef = useRef(null);
   const [playing, setPlaying] = useState(false);
 
@@ -144,7 +152,7 @@ function SfxCard({ item, onAdd, adding, onRemove }) {
       <div className="resource-audio-preview">
         <audio
           ref={audioRef}
-          src={item.url}
+          src={url}
           preload="metadata"
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
@@ -154,17 +162,19 @@ function SfxCard({ item, onAdd, adding, onRemove }) {
           {playing ? 'Pause' : 'Play'}
         </button>
       </div>
-      <div className="resource-name" title={item.name}>
-        {item.name}
+      <div className="resource-name" title={name}>
+        {name}
       </div>
-      <p className="resource-blurb">{importedBlurb(item)}</p>
+      <p className="resource-blurb">{blurb}</p>
       <div className="resource-actions">
         <button type="button" onClick={onAdd} disabled={adding}>
           {adding ? 'Adding…' : 'Add to timeline'}
         </button>
-        <button type="button" onClick={onRemove}>
-          Remove
-        </button>
+        {onRemove && (
+          <button type="button" onClick={onRemove}>
+            Remove
+          </button>
+        )}
       </div>
     </div>
   );
@@ -297,6 +307,25 @@ export default function ResourcesPanel({
       const blob = await res.blob();
       const file = new File([blob], entry.file, { type: 'video/webm' });
       await onAddMedia([file], 'video');
+      setError(null);
+      setStatus(`Added ${entry.name} to the timeline.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAddingKey(null);
+    }
+  };
+
+  const addBundledSfx = async (entry) => {
+    setAddingKey(entry.id);
+    try {
+      const res = await fetch(sfxAssetUrl(entry.file));
+      if (!res.ok) {
+        throw new Error(`Couldn't load the bundled ${entry.name} sound.`);
+      }
+      const blob = await res.blob();
+      const file = new File([blob], entry.file, { type: 'audio/mpeg' });
+      await onAddMedia([file], 'audio');
       setError(null);
       setStatus(`Added ${entry.name} to the timeline.`);
     } catch (err) {
@@ -718,17 +747,28 @@ export default function ResourcesPanel({
 
       {tab === 'sfx' && (
         <>
-          {importedSfx.length === 0 && (
-            <p className="resources-hint">
-              No sounds bundled yet. Import your own audio and it'll be
-              kept here between visits on this browser.
-            </p>
-          )}
+          <p className="resources-hint">
+            The bundled starters are everyday editing sounds (CC0 — see
+            the provenance note in the pack). Import your own audio and
+            it'll be kept here between visits on this browser.
+          </p>
           <div className="resources-grid">
+            {STARTER_SFX.map((entry) => (
+              <SfxCard
+                key={entry.id}
+                name={entry.name}
+                url={sfxAssetUrl(entry.file)}
+                blurb={entry.blurb}
+                adding={addingKey === entry.id}
+                onAdd={() => addBundledSfx(entry)}
+              />
+            ))}
             {importedSfx.map((item) => (
               <SfxCard
                 key={item.key}
-                item={item}
+                name={item.name}
+                url={item.url}
+                blurb={importedBlurb(item)}
                 adding={addingKey === item.key}
                 onAdd={() => addMedia(item.key, [item.file], 'audio', item.name)}
                 onRemove={() => handleRemoveItem(item)}
