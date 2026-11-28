@@ -10,6 +10,9 @@
 // Node types and their data:
 //   read   {clipId: string|null, label}  — a timeline clip used as footage
 //   grade  {params, label}               — the gradeMath.js grade
+//   lut    {lutId, lutName, mix, label}  — a .cube LUT from the session
+//                                          registry (lutRegistry.js);
+//                                          no LUT chosen = pass-through
 //   merge  {operation: 'over', mix, label} — composite B over A
 //   viewer {label}                       — the graph's output
 //
@@ -22,10 +25,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { NEUTRAL_GRADE, buildGradeFilter } from './gradeMath.js';
+import { lutExportFileName, clampLutMix } from '../utils/lut.js';
 
-export const NODE_TYPES = ['read', 'grade', 'merge', 'viewer'];
+export const NODE_TYPES = ['read', 'grade', 'lut', 'merge', 'viewer'];
 
-const TYPE_TITLES = { read: 'Read', grade: 'Grade', merge: 'Merge', viewer: 'Viewer' };
+const TYPE_TITLES = { read: 'Read', grade: 'Grade', lut: 'LUT', merge: 'Merge', viewer: 'Viewer' };
 
 export function nodeTypeTitle(type) {
   return TYPE_TITLES[type] ?? type;
@@ -54,6 +58,7 @@ export function createNode(graph, type, position) {
   const dataByType = {
     read: { clipId: null },
     grade: { params: { ...NEUTRAL_GRADE } },
+    lut: { lutId: null, lutName: null, mix: 1 },
     merge: { operation: 'over', mix: 1 },
     viewer: {},
   };
@@ -148,7 +153,10 @@ function chainHasCycle(graph, startId) {
 /**
  * Validate a graph. Returns {errors, warnings} — arrays of plain-language
  * strings. Errors block export; warnings describe states that still render
- * (currently just the half-wired merge pass-through).
+ * (the half-wired merge pass-through, a LUT node with no LUT chosen).
+ * The registry is session state, so a LUT node pointing at a LUT this
+ * session hasn't loaded is NOT judged here — the panel labels it and the
+ * export preflight stops on it; this module stays pure.
  */
 export function validateGraph(graph) {
   const errors = [];
@@ -189,6 +197,18 @@ export function validateGraph(graph) {
         `${node.data?.label ?? 'A Grade node'} is not connected to anything yet.`
       );
     }
+    if (node.type === 'lut') {
+      if (!incomingEdges(graph, node).in) {
+        warnings.push(
+          `${node.data?.label ?? 'A LUT node'} is not connected to anything yet.`
+        );
+      }
+      if (!node.data?.lutId) {
+        warnings.push(
+          `${node.data?.label ?? 'A LUT node'} has no LUT chosen, so it passes the picture through unchanged.`
+        );
+      }
+    }
   }
 
   return { errors, warnings };
@@ -202,6 +222,8 @@ export function validateGraph(graph) {
  *   read  → the input's own `[i:v]` label
  *   grade → appends the grade filter chain to its input's label (nothing
  *           when the grade is neutral)
+ *   lut   → appends a lut3d filter reading the file lutExportFileName
+ *           names (nothing when no LUT is chosen — pass-through)
  *   merge → scale2ref the foreground to the background's size, give it an
  *           alpha of `mix` via colorchannelmixer, then overlay at 0:0.
  *           Only-A merges pass A through untouched.
@@ -264,6 +286,28 @@ export function compileGraphToFFmpeg(graph, inputIndexByNodeId = {}) {
       } else {
         label = `[${nextLabel(node)}]`;
         filters.push(`${inputLabel}${filter}${label}`);
+      }
+    } else if (node.type === 'lut') {
+      const inc = incomingEdges(graph, node).in;
+      if (!inc) return { error: `${node.data?.label ?? 'A LUT node'} has nothing connected to its input.` };
+      const inputLabel = evaluate(nodeById(graph, inc.source));
+      if (typeof inputLabel !== 'string') return inputLabel;
+      if (!node.data?.lutId) {
+        label = inputLabel; // No LUT chosen: pass-through, like the preview.
+      } else {
+        // The same filter string the timeline path emits
+        // (buildEffectFilters in videoEffects.js): lut3d reading the
+        // file lutExportFileName names, so the panel's export — which
+        // writes that file (the registry's original at full intensity,
+        // the mix-baked copy below it) — can't disagree with the chain.
+        // Whether the LUT is loaded in this session is the export
+        // caller's preflight, not the compiler's (see validateGraph).
+        const fileName = lutExportFileName(
+          node.data.lutId,
+          clampLutMix(node.data?.mix)
+        );
+        label = `[${nextLabel(node)}]`;
+        filters.push(`${inputLabel}lut3d=file='${fileName}':interp=trilinear${label}`);
       }
     } else if (node.type === 'merge') {
       const inc = incomingEdges(graph, node);

@@ -30,10 +30,21 @@ import {
   compileGraphToFFmpeg,
 } from '../nodes/nodeGraphModel.js';
 import { NodeGraphPreviewRenderer } from '../nodes/nodeGraphPreview.js';
+import {
+  getLut,
+  hasLut,
+  listLuts,
+  registerLut,
+} from '../services/lutRegistry.js';
+import {
+  lutExportFileName,
+  buildMixedCubeText,
+  clampLutMix,
+} from '../utils/lut.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Node Graph panel (Node Graph v1): a Natron-style compositing workspace —
-// Read → Grade → Merge → Viewer — beside the timeline editor. The graph
+// Read → Grade → LUT → Merge → Viewer — beside the timeline editor. The graph
 // state lives in the parent (VideoEditor) so it saves with the project;
 // this panel keeps React Flow's internal state and syncs it OUT on change
 // (and back IN only when the parent replaces the graph, e.g. a project
@@ -128,6 +139,46 @@ function GradeNodeCard({ data, selected }) {
   );
 }
 
+function LutNodeCard({ data, selected }) {
+  const lutId = data.lutId ?? null;
+  const loaded = lutId ? hasLut(lutId) : false;
+  const mix = clampLutMix(data.mix);
+  return (
+    <div style={{ ...cardStyle, ...selectedOutline(selected) }}>
+      <Handle type="target" position={Position.Left} />
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>{data.label}</div>
+      {lutId ? (
+        <>
+          <div
+            style={{
+              whiteSpace: 'nowrap', overflow: 'hidden',
+              textOverflow: 'ellipsis', color: 'var(--text-secondary, #94a3b8)',
+            }}
+            title={data.lutName || ''}
+          >
+            {data.lutName || 'Untitled LUT'}
+          </div>
+          {mix < 1 && (
+            <div style={{ color: 'var(--text-secondary, #94a3b8)' }}>
+              Intensity {Math.round(mix * 100)}%
+            </div>
+          )}
+          {!loaded && (
+            <div style={{ color: '#fbbf24', fontSize: '0.72rem', marginTop: 2 }}>
+              Isn't loaded in this session
+            </div>
+          )}
+        </>
+      ) : (
+        <div style={{ color: 'var(--text-secondary, #94a3b8)' }}>
+          No LUT chosen
+        </div>
+      )}
+      <Handle type="source" position={Position.Right} />
+    </div>
+  );
+}
+
 function MergeNodeCard({ data, selected }) {
   return (
     <div style={{ ...cardStyle, ...selectedOutline(selected) }}>
@@ -159,6 +210,7 @@ function ViewerNodeCard({ data, selected }) {
 const NODE_COMPONENTS = {
   read: ReadNodeCard,
   grade: GradeNodeCard,
+  lut: LutNodeCard,
   merge: MergeNodeCard,
   viewer: ViewerNodeCard,
 };
@@ -220,9 +272,12 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [gradeFallback, setGradeFallback] = useState(false);
+  const [lutFallback, setLutFallback] = useState(false);
+  const [lutImportError, setLutImportError] = useState(null);
 
   const { ffmpeg, fetchFile, progress, load } = useFFmpeg();
 
+  const lutFileRef = useRef(null);
   const canvasRef = useRef(null);
   const canvasWrapRef = useRef(null);
   const flowInstanceRef = useRef(null);
@@ -289,6 +344,7 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
     const renderer = new NodeGraphPreviewRenderer(canvasRef.current);
     rendererRef.current = renderer;
     renderer.onFallbackChange = (value) => setGradeFallback(value);
+    renderer.onLutFallbackChange = (value) => setLutFallback(value);
     renderer.onTimeUpdate = (t) => {
       setTime(t);
       setPlaying(renderer.playing);
@@ -329,6 +385,35 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
       setSelectedId(node.id);
     },
     [nodes, edges, setNodes]
+  );
+
+  // A parse error belongs to the node it was imported for; switching
+  // the selection clears it (the Properties inspector does the same
+  // per clip).
+  useEffect(() => {
+    setLutImportError(null);
+  }, [selectedId]);
+
+  // Importing (or re-importing) a .cube file registers it for the
+  // session and points the selected LUT node at the new registration —
+  // LUT data is session-held, so a reopened project picks its LUT up
+  // again by importing the file once more. Parse failures surface the
+  // parser's plain-language message in the node's settings.
+  const handleLutImportFile = useCallback(
+    async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || !selectedNode || selectedNode.type !== 'lut') return;
+      try {
+        const text = await file.text();
+        const { id, name } = registerLut(file.name, text);
+        updateNodeData(selectedNode.id, { lutId: id, lutName: name });
+        setLutImportError(null);
+      } catch (err) {
+        setLutImportError(err.message);
+      }
+    },
+    [selectedNode, updateNodeData]
   );
 
   const deleteSelected = useCallback(() => {
@@ -412,6 +497,23 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
       return;
     }
 
+    // LUT preflight, mirroring the timeline export: a LUT node whose
+    // LUT isn't loaded in this session (e.g. a reopened project — LUT
+    // data is session-held) must stop the export here, never render
+    // silently without its LUT.
+    for (const node of current.nodes) {
+      if (node.type !== 'lut' || !node.data?.lutId) continue;
+      if (!hasLut(node.data.lutId)) {
+        setStatus(
+          `Export stopped: the LUT "${node.data.lutName || 'Untitled LUT'}" on ` +
+            `${node.data.label ?? 'a LUT node'} isn't loaded in this ` +
+            'session. Re-import it from the node\'s settings, then ' +
+            'export again.'
+        );
+        return;
+      }
+    }
+
     // Assign an FFmpeg input index to every Read that has a clip, in
     // graph order. The compiler only references the ones in the Viewer's
     // chain; the rest are simply never mapped.
@@ -436,6 +538,28 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
     setStatus('Loading the export engine…');
     try {
       await load();
+
+      // Write the LUT files the compiled chain references (the compiler
+      // names them via lutExportFileName, so the two can't disagree). At
+      // full intensity the registry's original file goes in verbatim; a
+      // partial intensity writes the mix-baked copy — sampling that LUT
+      // renders exactly the blend the preview shows. Same rule as the
+      // timeline export (see lut.js).
+      const lutFiles = new Map();
+      for (const node of current.nodes) {
+        if (node.type !== 'lut' || !node.data?.lutId) continue;
+        const mix = clampLutMix(node.data.mix);
+        const fileName = lutExportFileName(node.data.lutId, mix);
+        if (lutFiles.has(fileName)) continue;
+        const entry = getLut(node.data.lutId);
+        lutFiles.set(
+          fileName,
+          mix >= 1 ? entry.cubeText : buildMixedCubeText(entry.parsed, mix)
+        );
+      }
+      for (const [fileName, text] of lutFiles) {
+        await ffmpeg.writeFile(fileName, text);
+      }
 
       const args = [];
       const dur = compositeDuration(current, mediaSources);
@@ -554,6 +678,99 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
       );
     }
 
+    if (type === 'lut') {
+      const lutId = data.lutId ?? null;
+      const loaded = lutId ? hasLut(lutId) : false;
+      const mix = clampLutMix(data.mix);
+      const registry = listLuts();
+      return (
+        <div>
+          <h4>{data.label} — color look</h4>
+          {lutId && !loaded && (
+            <p className="node-graph-note" style={{ margin: '0 0 8px' }}>
+              “{data.lutName || 'Untitled LUT'}” isn't loaded in this
+              session. Import it again to use it — and to export the
+              composite.
+            </p>
+          )}
+          {registry.length === 0 && !lutId && (
+            <p className="ng-muted" style={{ marginBottom: 8 }}>
+              No LUTs loaded yet — import one below, or open the Resources
+              shelf.
+            </p>
+          )}
+          <select
+            className="ng-select"
+            value={lutId ?? ''}
+            onChange={(e) => {
+              const nextId = e.target.value || null;
+              const entry = nextId ? getLut(nextId) : null;
+              updateNodeData(selectedNode.id, {
+                lutId: nextId,
+                lutName: entry ? entry.name : null,
+              });
+            }}
+          >
+            <option value="">Choose a LUT…</option>
+            {registry.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+          {lutId && (
+            <div className="ng-slider-row" style={{ marginTop: 8 }}>
+              <label>
+                Intensity <span className="ng-value">{mix.toFixed(2)}</span>
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={mix}
+                onChange={(e) =>
+                  updateNodeData(selectedNode.id, {
+                    mix: Number(e.target.value),
+                  })
+                }
+              />
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+            <button
+              type="button"
+              className="ng-small-btn"
+              onClick={() => lutFileRef.current?.click()}
+            >
+              Import LUT (.cube)
+            </button>
+            {lutId && (
+              <button
+                type="button"
+                className="ng-small-btn"
+                onClick={() =>
+                  updateNodeData(selectedNode.id, { lutId: null, lutName: null })
+                }
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {lutImportError && (
+            <p className="node-graph-problem">{lutImportError}</p>
+          )}
+          <input
+            ref={lutFileRef}
+            type="file"
+            accept=".cube"
+            style={{ display: 'none' }}
+            onChange={handleLutImportFile}
+          />
+        </div>
+      );
+    }
+
     if (type === 'merge') {
       const mix = Number(data.mix ?? 1);
       return (
@@ -603,6 +820,9 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
           </button>
           <button type="button" onClick={() => addNodeOfType('grade')}>
             Add Grade
+          </button>
+          <button type="button" onClick={() => addNodeOfType('lut')}>
+            Add LUT
           </button>
           <button type="button" onClick={() => addNodeOfType('merge')}>
             Add Merge
@@ -678,6 +898,13 @@ export default function NodeGraphPanel({ graph, onGraphChange, mediaSources }) {
               Preview note: this browser can't show the color grade in the
               preview, so you're seeing the footage ungraded. The exported
               composite still applies the grade.
+            </p>
+          )}
+          {lutFallback && (
+            <p className="node-graph-note">
+              Preview note: this browser can't show the LUT in the
+              preview, so you're seeing the picture without it. The
+              exported composite still applies the LUT.
             </p>
           )}
           <div className="node-graph-transport">
