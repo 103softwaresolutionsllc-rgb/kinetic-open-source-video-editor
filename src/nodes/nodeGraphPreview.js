@@ -5,14 +5,20 @@
 // from the viewer exactly like the FFmpeg compiler in nodeGraphModel.js:
 //   read  → the current frame of a hidden <video> (or an <img> for images)
 //   grade → a small WebGL1 pass running the gradeMath.js formula
+//   lut   → a small WebGL1 pass sampling the chosen LUT's packed atlas
+//           (the gradeShader.js LUT stage, standing alone); no LUT
+//           chosen, or the chosen LUT not loaded in this session, passes
+//           the picture through — the panel labels the not-loaded state
+//           on the node card and in its settings, never silently
 //   merge → 2D canvas: background, then foreground at globalAlpha = mix
 //   viewer → the visible canvas
 //
 // WebGL fallback, following the codebase's rule that degraded paths are
 // labeled, never silent: if WebGL is unavailable the grade pass draws the
 // image through UNGRADED, sets `gradeFallback = true`, and fires
-// `onFallbackChange` so the panel can show a visible note. The export is
-// unaffected — it always runs the real grade in FFmpeg.
+// `onFallbackChange` so the panel can show a visible note. The LUT pass
+// has its own flag (`lutFallback` / `onLutFallbackChange`) and note. The
+// export is unaffected — it always runs the real grade and LUT in FFmpeg.
 //
 // Preview resolution is capped at 1280 px wide (the main preview caps its
 // grade pass similarly); export renders at full resolution.
@@ -20,6 +26,9 @@
 
 import { normalizeGradeParams, isNeutralGrade } from './gradeMath.js';
 import { findViewer, incomingEdges } from './nodeGraphModel.js';
+import { buildLutAtlas } from '../render/lutAtlas.js';
+import { getLut } from '../services/lutRegistry.js';
+import { clampLutMix } from '../utils/lut.js';
 
 const MAX_PREVIEW_W = 1280;
 
@@ -181,6 +190,201 @@ function createNodeGradePass() {
   }
 }
 
+// The LUT stage of the main grade shader (src/render/gradeShader.js),
+// standing alone for the LUT node: manual trilinear sampling of the
+// packed atlas — hardware bilinear filtering interpolates red/green
+// inside each blue slice (the UVs are texel-center aligned) and the two
+// slices bracketing the blue coordinate are mixed by its fraction. The
+// addressing is a verbatim copy of gradeShader.js's applyLut; keep the
+// two in sync. scripts/verify-lut-node.mjs checks that they agree
+// textually, and that the JS mirror (sampleLutAtlas in lutAtlas.js)
+// agrees numerically with the float reference sampler (sampleLut).
+export const LUT_FRAGMENT_SHADER = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform sampler2D uLutAtlas;
+uniform float uLutSize;
+uniform float uLutMix;
+uniform vec3 uLutDomainMin;
+uniform vec3 uLutDomainMax;
+
+vec3 applyLut(vec3 c) {
+  vec3 range = max(uLutDomainMax - uLutDomainMin, vec3(0.000001));
+  vec3 t = clamp((c - uLutDomainMin) / range, 0.0, 1.0);
+  float n = uLutSize;
+  vec3 scaled = t * (n - 1.0);
+  float b0 = floor(scaled.b);
+  float b1 = min(b0 + 1.0, n - 1.0);
+  float fb = scaled.b - b0;
+  vec2 uv0 = vec2(
+    (b0 * n + scaled.r + 0.5) / (n * n),
+    (scaled.g + 0.5) / n
+  );
+  vec2 uv1 = vec2(
+    (b1 * n + scaled.r + 0.5) / (n * n),
+    (scaled.g + 0.5) / n
+  );
+  vec3 s0 = texture2D(uLutAtlas, uv0).rgb;
+  vec3 s1 = texture2D(uLutAtlas, uv1).rgb;
+  return mix(s0, s1, fb);
+}
+
+void main() {
+  vec4 c = texture2D(uTex, vUv);
+  // The export graph materializes uint8 RGB before lut3d, so the blend
+  // starts from the clamped color — exactly as the main grade shader's
+  // LUT stage does.
+  vec3 base = clamp(c.rgb, 0.0, 1.0);
+  gl_FragColor = vec4(mix(base, applyLut(base), uLutMix), c.a);
+}
+`;
+
+// One reusable WebGL pass for a LUT node: draws a source canvas through
+// the LUT shader into its own canvas. The atlas texture lives on unit 1
+// (the source owns unit 0) and is uploaded lazily by ensureAtlas() when
+// the node's LUT changes — the pattern GlGradeRenderer.setLutAtlas uses
+// for the main preview. Returns null from createNodeLutPass() when WebGL
+// is unavailable so the caller can take the labeled fallback path.
+class NodeLutPass {
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    const attrs = { alpha: false, antialias: false, depth: false, stencil: false };
+    const gl =
+      this.canvas.getContext('webgl', attrs) ||
+      this.canvas.getContext('experimental-webgl', attrs);
+    if (!gl) throw new Error('WebGL context creation failed');
+    this.gl = gl;
+
+    const program = gl.createProgram();
+    gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, GRADE_VERTEX_SHADER));
+    gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, LUT_FRAGMENT_SHADER));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(`Node LUT program failed to link: ${gl.getProgramInfoLog(program)}`);
+    }
+    this.program = program;
+    gl.useProgram(program);
+
+    this.uniforms = {};
+    for (const name of [
+      'uTex', 'uLutAtlas', 'uLutSize', 'uLutMix', 'uLutDomainMin', 'uLutDomainMax',
+    ]) {
+      this.uniforms[name] = gl.getUniformLocation(program, name);
+    }
+    this.aPos = gl.getAttribLocation(program, 'aPos');
+
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    this.buffer = buffer;
+
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    this.texture = texture;
+    gl.uniform1i(this.uniforms.uTex, 0);
+
+    this.lutTexture = gl.createTexture();
+    this.atlas = null;
+    this.atlasId = null;
+    gl.uniform1i(this.uniforms.uLutAtlas, 1);
+  }
+
+  /**
+   * Upload the packed atlas for LUT `id` (from buildLutAtlas in
+   * lutAtlas.js), unless that atlas is already resident. The source
+   * upload path relies on UNPACK_FLIP_Y_WEBGL being set; the atlas is
+   * stored unflipped (its row order already matches the shader's UV
+   * math), so flip is turned off for this upload and restored after.
+   */
+  ensureAtlas(id, atlas) {
+    if (this.atlasId === id && this.atlas === atlas) return;
+    const gl = this.gl;
+    this.atlas = atlas;
+    this.atlasId = id;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      atlas.width,
+      atlas.height,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      atlas.data
+    );
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  draw(sourceCanvas, mix) {
+    const gl = this.gl;
+    if (this.canvas.width !== sourceCanvas.width || this.canvas.height !== sourceCanvas.height) {
+      this.canvas.width = sourceCanvas.width;
+      this.canvas.height = sourceCanvas.height;
+    }
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.useProgram(this.program);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(this.uniforms.uLutSize, this.atlas.size);
+    gl.uniform1f(this.uniforms.uLutMix, mix);
+    gl.uniform3fv(this.uniforms.uLutDomainMin, this.atlas.domainMin);
+    gl.uniform3fv(this.uniforms.uLutDomainMax, this.atlas.domainMax);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.enableVertexAttribArray(this.aPos);
+    gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return this.canvas;
+  }
+
+  dispose() {
+    const gl = this.gl;
+    gl.deleteTexture(this.texture);
+    gl.deleteTexture(this.lutTexture);
+    gl.deleteBuffer(this.buffer);
+    gl.deleteProgram(this.program);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
+function createNodeLutPass() {
+  try {
+    return new NodeLutPass();
+  } catch (err) {
+    console.warn(
+      '[kinetic] WebGL unavailable for the node graph LUT preview; ' +
+        'the preview will show the picture without the LUT (the export ' +
+        'still applies it).',
+      err
+    );
+    return null;
+  }
+}
+
 function cappedSize(w, h) {
   if (!w || !h) return { w: 640, h: 360 };
   if (w <= MAX_PREVIEW_W) return { w, h };
@@ -198,6 +402,11 @@ export class NodeGraphPreviewRenderer {
     this.gradePass = undefined; // undefined = not tried yet, null = unavailable
     this.gradeFallback = false;
     this.onFallbackChange = null;
+    this.lutPass = undefined; // undefined = not tried yet, null = unavailable
+    this.lutFallback = false;
+    this.onLutFallbackChange = null;
+    // lutId → packed atlas, built once per LUT per renderer lifetime.
+    this.lutAtlasById = new Map();
     this.onTimeUpdate = null;
     this.playing = false;
     this.time = 0;
@@ -346,12 +555,21 @@ export class NodeGraphPreviewRenderer {
     this.sources.clear();
     if (this.gradePass) this.gradePass.dispose();
     this.gradePass = undefined;
+    if (this.lutPass) this.lutPass.dispose();
+    this.lutPass = undefined;
+    this.lutAtlasById.clear();
   }
 
   setGradeFallback(value) {
     if (this.gradeFallback === value) return;
     this.gradeFallback = value;
     this.onFallbackChange?.(value);
+  }
+
+  setLutFallback(value) {
+    if (this.lutFallback === value) return;
+    this.lutFallback = value;
+    this.onLutFallbackChange?.(value);
   }
 
   acquireCanvas(w, h) {
@@ -414,6 +632,43 @@ export class NodeGraphPreviewRenderer {
       // holding the result) can't be overwritten by a later pass.
       const copy = this.acquireCanvas(graded.width, graded.height);
       copy.getContext('2d').drawImage(graded, 0, 0);
+      return copy;
+    }
+    if (node.type === 'lut') {
+      const inc = incomingEdges(graph, node).in;
+      const input = inc
+        ? this.evaluateNode(graph.nodes.find((n) => n.id === inc.source), graph)
+        : null;
+      if (!input) return null;
+      const lutId = node.data?.lutId ?? null;
+      // No LUT chosen: pass-through, matching the compiler. A chosen
+      // LUT that this session hasn't loaded (a reopened project — LUT
+      // data is session-held) also passes through; the panel labels
+      // that state on the node card and in its settings, and the
+      // export stops on it, so the preview never pretends the LUT is
+      // applied when it isn't.
+      if (!lutId) return input;
+      const mix = clampLutMix(node.data?.mix);
+      if (mix <= 0) return input; // Zero intensity is exactly the input.
+      const entry = getLut(lutId);
+      if (!entry) return input;
+      if (this.lutPass === undefined) this.lutPass = createNodeLutPass();
+      if (!this.lutPass) {
+        // Labeled fallback: pass the picture through without the LUT.
+        this.setLutFallback(true);
+        return input;
+      }
+      this.setLutFallback(false);
+      let atlas = this.lutAtlasById.get(lutId);
+      if (!atlas) {
+        atlas = buildLutAtlas(entry.parsed);
+        this.lutAtlasById.set(lutId, atlas);
+      }
+      this.lutPass.ensureAtlas(lutId, atlas);
+      const lutApplied = this.lutPass.draw(input, mix);
+      // Copy out of the shared GL canvas, like the grade pass.
+      const copy = this.acquireCanvas(lutApplied.width, lutApplied.height);
+      copy.getContext('2d').drawImage(lutApplied, 0, 0);
       return copy;
     }
     if (node.type === 'merge') {

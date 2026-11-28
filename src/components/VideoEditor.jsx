@@ -58,6 +58,7 @@ import {
 // Integrated components
 import AudioMixer from './AudioMixer.jsx';
 import NodeGraphPanel from './NodeGraphPanel.jsx';
+import ResourcesPanel from './ResourcesPanel.jsx';
 import { createDefaultNodeGraph } from '../nodes/nodeGraphModel.js';
 import PreviewCompositor from './PreviewCompositor.jsx';
 import CropTool from './CropTool.jsx';
@@ -93,6 +94,7 @@ export default function VideoEditor() {
   const [isExportingLocal, setIsExportingLocal] = useState(false);
   const [nodeGraph, setNodeGraph] = useState(() => createDefaultNodeGraph());
   const [nodeGraphOpen, setNodeGraphOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
 
   const { ffmpeg, fetchFile, loaded, progress, load, terminate } = useFFmpeg();
 
@@ -569,6 +571,20 @@ export default function VideoEditor() {
 
       await importMediaFiles(filtered, layerId, layerType);
       setMessage(`✅ Added ${filtered.length} ${layerType} clip(s) to timeline`);
+    },
+    [importMediaFiles]
+  );
+
+  // Resources shelf "Add to timeline": the same import path the file
+  // pickers use — overlays land on the video layer, sounds on the audio
+  // layer, as ordinary clips.
+  const handleShelfAddMedia = useCallback(
+    async (files, type) => {
+      await importMediaFiles(
+        files,
+        type === 'audio' ? AUDIO_LAYER_ID : VIDEO_LAYER_ID,
+        type
+      );
     },
     [importMediaFiles]
   );
@@ -1312,7 +1328,10 @@ export default function VideoEditor() {
           <button
             type="button"
             className="toolbar-graph-btn"
-            onClick={() => setNodeGraphOpen((v) => !v)}
+            onClick={() => {
+              setNodeGraphOpen((v) => !v);
+              setResourcesOpen(false);
+            }}
             aria-pressed={nodeGraphOpen}
           >
             <svg
@@ -1332,6 +1351,32 @@ export default function VideoEditor() {
               <circle cx="19" cy="19" r="2.4" fill="currentColor" stroke="none" />
             </svg>
             Node Graph
+          </button>
+          <button
+            type="button"
+            className="toolbar-resources-btn"
+            onClick={() => {
+              setResourcesOpen((v) => !v);
+              setNodeGraphOpen(false);
+            }}
+            aria-pressed={resourcesOpen}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+              <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+              <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+              <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
+            </svg>
+            Resources
           </button>
           <button
             type="button"
@@ -1824,6 +1869,14 @@ export default function VideoEditor() {
           graph={nodeGraph}
           onGraphChange={setNodeGraph}
           mediaSources={nodeMediaSources}
+        />
+      )}
+
+      {resourcesOpen && (
+        <ResourcesPanel
+          selectedClip={selectedVideoClip}
+          onEffectChange={handleEffectChange}
+          onAddMedia={handleShelfAddMedia}
         />
       )}
 

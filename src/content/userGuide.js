@@ -40,13 +40,17 @@ export const USER_GUIDE_STEPS = [
   {
     id: 'luts',
     icon: '🎞️',
-    title: 'Color looks (LUTs)',
-    summary: 'Apply a ready-made .cube color look to a clip',
+    title: 'Resources & LUTs',
+    summary: 'Ready-made color looks, overlays, and sounds on one shelf',
     tips: [
-      'A LUT is a ready-made color look saved as a **.cube** file — the same kind used by film and photo tools.',
-      'Select a video clip, then use **LUT → Import LUT (.cube)** in the **Properties** panel to apply one.',
-      'Drag **Intensity** to blend the look from subtle to full strength. The preview and the export render the same result.',
-      'LUT files are kept for this session only, like your clips. If you reopen a project and a clip names a LUT that isn\'t loaded, re-import it from that clip\'s grade settings — the export will remind you rather than render without it.',
+      'Open **Resources** in the editor toolbar for the shelf: **LUTs** (color looks), **Overlays** (transparent effect layers), and **SFX** (sounds). It starts with a small built-in pack — looks like Cinematic and Teal & Orange, plus film grain, dust, light leak, and vignette overlays, and a starter set of everyday sounds: clicks, whooshes, chimes, and more.',
+      'A LUT is a ready-made color look saved as a **.cube** file — the same kind used by film and photo tools. Select a video clip, then press **Apply to selected clip** on a LUT, or use **LUT → Import LUT (.cube)** in the **Properties** panel.',
+      'Drag **Intensity** in Properties to blend a look from subtle to full strength. The preview and the export render the same result.',
+      '**Add to timeline** works differently from Apply: it puts an overlay or a sound on the timeline as an ordinary clip. Overlays are transparent layers — merge one over a clip in the **Node Graph** to lay it over your footage.',
+      'Each shelf tab has its own **Import** button (.cube files, videos, audio). The SFX tab starts with a bundled starter pack of sounds — and anything you import sits alongside them.',
+      'Imported items are **kept between visits on this browser, on this device** — they don\'t follow you to another browser or device. Press **Remove** on an imported item to delete its stored copy. (Your clips and project media are never kept — closing the tab still wipes those.)',
+      'Group looks into **collections** in the LUTs tab: press **New collection**, name it, then use **Add to collection** on any LUT card, and filter the shelf with the chips above the cards. Deleting a collection removes only the grouping — the LUTs stay on the shelf.',
+      'The browser can reclaim the space stored items use, for example when the device runs low on room. If that happens, the item simply leaves the shelf. And if you reopen a project whose clip names a LUT that isn\'t loaded, re-import it from that clip\'s grade settings — the export will remind you rather than render without it.',
     ],
   },
   {
@@ -56,7 +60,8 @@ export const USER_GUIDE_STEPS = [
     summary: 'Combine clips with a node-based compositor',
     tips: [
       'Open **Node Graph** in the editor toolbar to composite clips node by node, like a film VFX tool.',
-      '**Read** nodes bring in a clip, **Grade** adjusts its color (blackpoint, whitepoint, lift, gain, gamma), **Merge** lays one picture over another, and the **Viewer** is the result.',
+      '**Read** nodes bring in a clip, **Grade** adjusts its color (blackpoint, whitepoint, lift, gain, gamma), **LUT** runs it through a ready-made color look, **Merge** lays one picture over another, and the **Viewer** is the result.',
+      'In a **LUT** node\'s settings, choose one of the loaded looks and use **Intensity** to blend it from subtle to full strength. If a node names a LUT that isn\'t loaded in this session, re-import the .cube file from the node\'s settings — **Export composite** stops with a reminder rather than render without it.',
       'Drag from a node\'s right edge to the next node\'s left edge to connect them, then click a node to change its settings.',
       '**Export composite** renders the graph to its own video file. It is video-only for now — the composite has no sound.',
       'The graph saves with your project file, just like the timeline.',

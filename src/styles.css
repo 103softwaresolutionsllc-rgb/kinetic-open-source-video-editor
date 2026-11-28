@@ -2663,6 +2663,30 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   border-color: var(--accent, #00FFD1);
   color: var(--accent, #00FFD1);
 }
+/* The Resources toggle is the same kind of panel switch as Node Graph,
+   so it wears the same quiet outline style (see the note above). */
+.video-editor .toolbar-resources-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  color: var(--text-secondary, #94a3b8);
+  border: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.video-editor .toolbar-resources-btn:hover {
+  color: var(--text, #e2e8f0);
+  border-color: var(--accent, #00FFD1);
+}
+.video-editor .toolbar-resources-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent, #00FFD1) 14%, transparent);
+  border-color: var(--accent, #00FFD1);
+  color: var(--accent, #00FFD1);
+}
 .video-editor .bin-panel {
   border-right: 1px solid var(--border);
   padding-right: 20px;
@@ -2813,6 +2837,7 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   .header-menu > button { min-height: 44px; }
   .video-editor .toolbar-export-btn { min-height: 44px; padding: 10px 20px; }
   .video-editor .toolbar-graph-btn { min-height: 44px; padding: 10px 16px; }
+  .video-editor .toolbar-resources-btn { min-height: 44px; padding: 10px 16px; }
   .layer-header button { min-width: 36px; min-height: 36px; }
   .export-panel-close { min-width: 44px; min-height: 44px; }
 }
@@ -2935,4 +2960,155 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
 @media (max-width: 900px) {
   .node-graph-body { flex-direction: column; }
   .node-graph-side { flex: 1 1 auto; }
+}
+
+/* ── Resources shelf (Resources Phase 2) ──────────────────────────────── */
+.resources-panel {
+  margin: 12px 16px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px 14px;
+}
+.resources-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.resources-header h3 { margin: 0; font-size: 1rem; }
+.resources-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.resources-tabs button,
+.resources-import-btn,
+.resource-card > button,
+.resource-audio-preview button,
+.resources-chips button,
+.resources-collections > button,
+.resources-new-collection button,
+.resource-actions button,
+.resource-collection-btn {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.resources-tabs button.active,
+.resources-chips button.active {
+  background: color-mix(in srgb, var(--accent, #00FFD1) 14%, transparent);
+  border-color: var(--accent, #00FFD1);
+  color: var(--accent, #00FFD1);
+}
+.resources-import-btn { margin-left: auto; }
+.resources-tabs button:disabled,
+.resources-import-btn:disabled,
+.resource-card > button:disabled,
+.resource-audio-preview button:disabled,
+.resources-chips button:disabled,
+.resources-collections > button:disabled,
+.resources-new-collection button:disabled,
+.resource-actions button:disabled,
+.resource-collection-btn:disabled { opacity: 0.45; cursor: default; }
+.resources-status { margin: 8px 0 0; font-size: 0.85rem; }
+.resources-error { margin: 8px 0 0; font-size: 0.85rem; color: #f87171; }
+.resources-hint {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary, #94a3b8);
+}
+.resources-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.resource-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.resource-card > button { margin-top: auto; }
+.resources-collections {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 12px;
+}
+.resources-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.resources-new-collection { display: inline-flex; gap: 6px; align-items: center; }
+.resources-new-collection input {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+}
+.resource-actions { display: flex; gap: 6px; margin-top: auto; }
+.resource-actions button { flex: 1; }
+.resource-collection-select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+  width: 100%;
+}
+.resources-footer {
+  margin: 12px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary, #94a3b8);
+}
+.resource-lut-strip {
+  width: 100%;
+  height: 56px;
+  border-radius: 4px;
+  display: block;
+}
+.resource-video-wrap {
+  border-radius: 4px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  /* Checkerboard so the overlays' transparency is visible in preview. */
+  background: repeating-conic-gradient(#2a2f3a 0% 25%, #1c202a 0% 50%) 0 0 / 16px 16px;
+}
+.resource-video-wrap video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.resource-audio-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.resource-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.resource-blurb {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary, #94a3b8);
+}
+@media (max-width: 640px) {
+  .resources-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .resources-import-btn { margin-left: 0; }
 }
