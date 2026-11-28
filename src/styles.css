@@ -2615,6 +2615,36 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   outline-offset: 2px;
   filter: brightness(1.1);
 }
+.video-editor .editor-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* The Node Graph toggle is a panel switch, not a primary action, so it
+   gets a quiet outline style instead of Export's solid accent fill —
+   wearing the same fill made the two buttons read as duplicates. */
+.video-editor .toolbar-graph-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  color: var(--text-secondary, #94a3b8);
+  border: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.video-editor .toolbar-graph-btn:hover {
+  color: var(--text, #e2e8f0);
+  border-color: var(--accent, #00FFD1);
+}
+.video-editor .toolbar-graph-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent, #00FFD1) 14%, transparent);
+  border-color: var(--accent, #00FFD1);
+  color: var(--accent, #00FFD1);
+}
 .video-editor .bin-panel {
   border-right: 1px solid var(--border);
   padding-right: 20px;
@@ -2737,6 +2767,7 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
 @media (pointer: coarse) {
   .header-menu > button { min-height: 44px; }
   .video-editor .toolbar-export-btn { min-height: 44px; padding: 10px 20px; }
+  .video-editor .toolbar-graph-btn { min-height: 44px; padding: 10px 16px; }
   .layer-header button { min-width: 36px; min-height: 36px; }
   .export-panel-close { min-width: 44px; min-height: 44px; }
 }

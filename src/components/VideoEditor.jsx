@@ -1261,22 +1261,40 @@ export default function VideoEditor() {
 
       <div className="editor-toolbar">
         <span className="editor-toolbar-title">Editor</span>
-        <button
-          type="button"
-          className="toolbar-export-btn"
-          onClick={() => setNodeGraphOpen((v) => !v)}
-          aria-pressed={nodeGraphOpen}
-        >
-          🔀 Node Graph
-        </button>
-        <button
-          type="button"
-          className="toolbar-export-btn"
-          onClick={() => setExportOpen((v) => !v)}
-          aria-pressed={exportOpen}
-        >
-          📤 Export
-        </button>
+        <div className="editor-toolbar-actions">
+          <button
+            type="button"
+            className="toolbar-graph-btn"
+            onClick={() => setNodeGraphOpen((v) => !v)}
+            aria-pressed={nodeGraphOpen}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M7.3 10.6 16.4 6.4" />
+              <path d="M7.3 13.4 16.4 17.6" />
+              <circle cx="5" cy="12" r="2.4" fill="currentColor" stroke="none" />
+              <circle cx="19" cy="5" r="2.4" fill="currentColor" stroke="none" />
+              <circle cx="19" cy="19" r="2.4" fill="currentColor" stroke="none" />
+            </svg>
+            Node Graph
+          </button>
+          <button
+            type="button"
+            className="toolbar-export-btn"
+            onClick={() => setExportOpen((v) => !v)}
+            aria-pressed={exportOpen}
+          >
+            📤 Export
+          </button>
+        </div>
       </div>
 
       <div className="editor-body">
