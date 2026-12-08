@@ -2842,6 +2842,146 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   .export-panel-close { min-width: 44px; min-height: 44px; }
 }
 
+/* ── MOBILE DASHBOARD (approved layout, Dec 8 2026) ──────────────
+   Phone widths only; desktop rendering is untouched. The desktop
+   toolbar row (Editor title + Node Graph + Resources + Export in
+   one flex row) overflowed off-screen on phones — Export was
+   unreachable and the title was truncated — the preview carried
+   two transport control sets (the floating overlay AND the
+   Play/Pause bar under the waveform), and the Zoom label/slider
+   split across lines. Under 768px:
+     • the header compacts and the privacy banner shrinks;
+     • the toolbar becomes a 3-up grid (Editor / Node Graph /
+       Resources) with Export as a full-width primary button
+       directly below it — Export toggles the same export panel
+       (already a bottom sheet under 900px), so the closest
+       faithful equivalent of the mock's Export button is this
+       full-width toggle;
+     • the preview is a full-width 16:9 frame;
+     • the floating playback overlay is hidden, leaving ONE
+       transport set: the Play / Pause / Zoom row, on one line;
+     • the timeline is full-width and horizontally swipeable;
+     • the bin's Clips / Text / Mixer tabs become a sticky
+       bottom segmented bar. */
+@media (max-width: 768px) {
+  /* App chrome: compact header + banner */
+  .app-container { max-width: 100%; margin-top: 10px; padding: 0 10px 40px; }
+  .content { margin-top: 8px; }
+  .header { padding: 10px 12px; gap: 8px; font-size: 1rem; }
+  .header img { height: 32px !important; width: 32px !important; }
+  .header-subtitle { display: none; }
+  .header-actions { gap: 6px; flex-shrink: 0; }
+  .header-menu > button { padding: 8px 10px; font-size: 0.85rem; white-space: nowrap; }
+  .settings-button { width: 36px; height: 36px; }
+  .session-privacy-banner { font-size: 0.76rem; line-height: 1.35; padding: 6px 10px; }
+
+  /* Toolbar: 3-up grid row + full-width Export below.
+     display:contents on the actions wrapper promotes the three
+     buttons to grid items alongside the title, in DOM order. */
+  .video-editor .editor-toolbar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    align-items: stretch;
+    padding: 8px 0;
+    margin-bottom: 10px;
+  }
+  .video-editor .editor-toolbar-title {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    font-size: 0.78rem;
+    padding: 8px 2px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    min-width: 0;
+  }
+  .video-editor .editor-toolbar-actions { display: contents; }
+  .video-editor .toolbar-graph-btn,
+  .video-editor .toolbar-resources-btn {
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 2px;
+    font-size: 0.78rem;
+    gap: 4px;
+    text-align: center;
+  }
+  .video-editor .toolbar-graph-btn svg,
+  .video-editor .toolbar-resources-btn svg { flex-shrink: 0; }
+  .video-editor .toolbar-export-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+    padding: 10px;
+    font-size: 0.95rem;
+  }
+
+  /* Preview: full-width 16:9 frame. The GL canvas / legacy video
+     fill the frame with object-fit:contain, so non-16:9 sources
+     letterbox instead of clipping or distorting. */
+  .video-editor .editor-body { gap: 12px; }
+  .video-editor .preview-column { width: 100%; min-width: 0; }
+  .preview-crop-frame:not(.has-crop) { aspect-ratio: 16 / 9; }
+  .preview-crop-frame:not(.has-crop) .editor-preview-gl-canvas {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    object-fit: contain;
+  }
+  .preview-crop-frame:not(.has-crop) .editor-preview {
+    height: 100%;
+    max-height: none;
+    object-fit: contain;
+  }
+
+  /* ONE transport set: hide the floating overlay over the preview;
+     the waveform row below is the single Play/Pause/Zoom bar and
+     stays on one line (overriding the 900px wrap rules above). */
+  .playback-controls { display: none; }
+  .waveform-controls {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 8px;
+    margin-top: 8px;
+  }
+  .waveform-controls button {
+    flex: 0 0 auto;
+    padding: 8px 10px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+  .waveform-controls label { font-size: 0.8rem; white-space: nowrap; }
+  .waveform-controls input[type="range"] { flex: 1 1 auto; min-width: 0; }
+
+  /* Bin tabs as a sticky bottom segmented bar. The tab row carries
+     inline styles (margin/border/padding), hence the !important
+     overrides on exactly those properties. */
+  .video-editor .sidebar-tabs {
+    position: sticky;
+    bottom: 0;
+    z-index: 60;
+    background: var(--surface);
+    border: 1px solid var(--border) !important;
+    border-radius: 8px;
+    padding: 6px !important;
+    margin: 0 0 12px !important;
+  }
+  .video-editor .sidebar-tab { min-height: 44px; }
+
+  /* Timeline: full width, swipeable horizontally */
+  .multi-layer-timeline { width: 100%; margin-top: 16px; }
+  .timeline-header { padding: 12px; flex-wrap: wrap; gap: 8px; }
+  .timeline-content { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* Panels opened from the toolbar fit the phone too */
+  .video-editor .properties-inspector { width: 100%; min-width: 0; }
+  .node-graph-panel { margin: 12px 0 0; }
+  .node-graph-body { flex-direction: column; }
+  .node-graph-side { flex: 1 1 auto; width: 100%; }
+  .node-graph-canvas { height: 300px; }
+}
+
 /* ── Node Graph panel (Node Graph v1) ─────────────────────────────────── */
 .node-graph-panel {
   margin: 12px 16px 0;
