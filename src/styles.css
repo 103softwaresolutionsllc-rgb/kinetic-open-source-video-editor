@@ -2617,6 +2617,24 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-secondary, #94a3b8);
+  /* It is a real <button> (returns to the editor, closing the
+     Node Graph / Resources / Export panels): strip the UA button
+     chrome so on desktop it keeps the plain title look. The mobile
+     block below re-adds border + padding for the grid-cell look. */
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.video-editor .editor-toolbar-title:hover {
+  color: var(--text, #E8E8E8);
+}
+.video-editor .editor-toolbar-title:focus-visible {
+  outline: 2px solid var(--accent, #00FFD1);
+  outline-offset: 3px;
 }
 .video-editor .toolbar-export-btn {
   background: var(--accent, #00FFD1);

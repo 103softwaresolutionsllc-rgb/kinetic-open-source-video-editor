@@ -1323,7 +1323,19 @@ export default function VideoEditor() {
       )}
 
       <div className="editor-toolbar">
-        <span className="editor-toolbar-title">Editor</span>
+        <button
+          type="button"
+          className="editor-toolbar-title"
+          onClick={() => {
+            setNodeGraphOpen(false);
+            setResourcesOpen(false);
+            setExportOpen(false);
+          }}
+          aria-pressed={!nodeGraphOpen && !resourcesOpen && !exportOpen}
+          title="Back to the editor — closes Node Graph, Resources and Export"
+        >
+          Editor
+        </button>
         <div className="editor-toolbar-actions">
           <button
             type="button"
