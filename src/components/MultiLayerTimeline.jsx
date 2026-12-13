@@ -244,6 +244,7 @@ export default function MultiLayerTimeline({
     const { layerId: fromLayerId, clipId } = activeParsed;
     const fromLayer = layers.find((l) => l.id === fromLayerId);
     const clip = fromLayer?.clips.find((c) => c.id === clipId);
+    let handled = false;
 
     if (
       clip &&
@@ -256,6 +257,7 @@ export default function MultiLayerTimeline({
         (clip.timelineStart ?? 0) + delta.x / pixelsPerSecond
       );
       repositionClip(fromLayerId, clipId, snapStartTime(newStart, clip));
+      handled = true;
     }
 
     if (over && active.id !== over.id) {
@@ -273,6 +275,7 @@ export default function MultiLayerTimeline({
 
           if (fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex) {
             reorderClips(fromLayerId, fromIndex, toIndex);
+            handled = true;
           }
         } else if (fromLayerId !== toLayerId) {
           const rect = timelineRef.current?.getBoundingClientRect();
@@ -282,7 +285,43 @@ export default function MultiLayerTimeline({
               (clip.timelineStart ?? 0) + delta.x / pixelsPerSecond
             );
             moveClip(fromLayerId, toLayerId, clipId, newStartTime);
+            handled = true;
           }
+        }
+      }
+    }
+
+    // Fallback for the main layer: a drop that lands on empty track —
+    // past the last clip, or between clips without resolving an `over`
+    // target — used to do nothing at all. Derive the insertion index
+    // from where the dragged clip actually ended up on screen: count
+    // the sibling clips whose rendered centers sit left of the dropped
+    // clip's center.
+    if (!handled && clip && fromLayerId === VIDEO_LAYER_ID) {
+      const translated = event.active?.rect?.current?.translated;
+      const layerEl = timelineRef.current?.querySelector(
+        `.timeline-layer[data-layer-id="${fromLayerId}"] .layer-content`
+      );
+      if (translated && layerEl) {
+        const sorted = [...fromLayer.clips].sort(
+          (a, b) => (a.timelineStart ?? 0) - (b.timelineStart ?? 0)
+        );
+        const fromIndex = sorted.findIndex((c) => c.id === clipId);
+        const clipEls = layerEl.querySelectorAll('.timeline-clip');
+        const centerX = translated.left + translated.width / 2;
+        let toIndex = 0;
+        for (const sibling of sorted) {
+          if (sibling.id === clipId) continue;
+          const renderIndex = fromLayer.clips.findIndex(
+            (c) => c.id === sibling.id
+          );
+          const el = clipEls[renderIndex];
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.left + rect.width / 2 < centerX) toIndex += 1;
+        }
+        if (fromIndex >= 0 && toIndex !== fromIndex) {
+          reorderClips(fromLayerId, fromIndex, toIndex);
         }
       }
     }

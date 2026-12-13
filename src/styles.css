@@ -1096,6 +1096,11 @@ button.primary:hover:not(:disabled) {
   transition: all 0.2s ease;
   overflow: hidden;
   z-index: 2;
+  /* Without this, a touch drag on the clip is claimed by the browser
+     as a scroll gesture and the pointer stream is cancelled mid-drag
+     (dnd-kit reports "Dragging was cancelled") — drag reorder could
+     never complete on a phone or tablet. */
+  touch-action: none;
 }
 .timeline-clip:hover {
   border-color: var(--accent);
