@@ -40,7 +40,13 @@ export function useFFmpeg() {
       if (!listenersAttached) {
         listenersAttached = true;
         ffmpegInstance.on('progress', ({ progress: p }) => {
-          setProgress(Math.round(p * 100));
+          // The core's ratio is normally 0..1, but steps whose input
+          // duration it can't parse (e.g. stream-copy joins) can emit
+          // absurd ratios — one live export briefly displayed
+          // 152755416310944%. Clamp to a displayable range and drop
+          // non-finite values.
+          if (!Number.isFinite(p)) return;
+          setProgress(Math.min(100, Math.max(0, Math.round(p * 100))));
         });
         ffmpegInstance.on('log', ({ message }) => {
           console.debug('[ffmpeg]', message);
