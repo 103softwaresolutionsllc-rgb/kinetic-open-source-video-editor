@@ -1,4 +1,5 @@
 import React from 'react';
+import { TRANSITION_TYPES } from '../utils/exportTransitions.js';
 
 function fmt(seconds) {
   if (seconds == null || Number.isNaN(seconds)) {
@@ -14,8 +15,11 @@ function fmt(seconds) {
 export default function TransitionControls({
   selectedClipId,
   clip,
+  isFirstClip,
+  onMainTrack,
   onFadeChange,
   onEffectChange,
+  onTransitionChange,
 }) {
   if (!selectedClipId || !clip) {
     return (
@@ -24,6 +28,8 @@ export default function TransitionControls({
       </div>
     );
   }
+
+  const transitionIn = clip.transitionIn ?? { type: 'none', duration: 0.5 };
 
   return (
     <div className="transition-controls">
@@ -94,9 +100,78 @@ export default function TransitionControls({
       </div>
 
 
+      <div className="transition-group">
+        <label>
+          Transition In
+          <span className="time-badge">
+            {TRANSITION_TYPES.find((t) => t.id === transitionIn.type)?.label ??
+              'None (hard cut)'}
+          </span>
+        </label>
+
+        {!onMainTrack ? (
+          <p className="muted">
+            Boundary transitions apply to clips on the main video track.
+          </p>
+        ) : isFirstClip ? (
+          <p className="muted">
+            This is the first clip on the track — nothing plays into it.
+          </p>
+        ) : (
+          <>
+            <div className="transition-row">
+              <select
+                value={transitionIn.type}
+                onChange={(e) =>
+                  onTransitionChange(selectedClipId, { type: e.target.value })
+                }
+              >
+                {TRANSITION_TYPES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {transitionIn.type !== 'none' && (
+              <div className="transition-row">
+                <input
+                  type="range"
+                  min="0.1"
+                  max="2"
+                  step="0.1"
+                  value={transitionIn.duration || 0.5}
+                  onChange={(e) =>
+                    onTransitionChange(selectedClipId, {
+                      duration: Number(e.target.value),
+                    })
+                  }
+                />
+
+                <input
+                  type="number"
+                  min="0.1"
+                  max="2"
+                  step="0.1"
+                  value={transitionIn.duration || 0.5}
+                  onChange={(e) =>
+                    onTransitionChange(selectedClipId, {
+                      duration: Number(e.target.value),
+                    })
+                  }
+                />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
       <div className="transition-note">
         <small>
-          Fades are applied during export via FFmpeg filters.
+          Fades and transitions are applied during export via FFmpeg
+          filters. Crossfade and Wipe overlap the join, so the export
+          runs that much shorter; Dip to black keeps the full length.
         </small>
       </div>
     </div>

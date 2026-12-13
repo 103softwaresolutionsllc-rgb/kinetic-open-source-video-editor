@@ -35,6 +35,10 @@ import {
 } from '../utils/lut.js';
 import { mixAudioTrackIntoVideo } from '../utils/exportAudioMix.js';
 import {
+  planBoundaryTransitions,
+  renderBoundaryTransitions,
+} from '../utils/exportTransitions.js';
+import {
   filterExportAudioClips,
   shouldEncodeClipAudio,
 } from '../utils/audioExportFilters.js';
@@ -392,6 +396,22 @@ export default function VideoEditor() {
       updateClipById(clipId, { [field]: value });
     },
     [updateClipById]
+  );
+
+  const handleTransitionChange = useCallback(
+    (clipId, patch) => {
+      const layer = findLayerForClip(layers, clipId);
+      const clip = layer?.clips.find((c) => c.id === clipId);
+      updateClipById(clipId, {
+        transitionIn: {
+          type: 'none',
+          duration: 0.5,
+          ...(clip?.transitionIn ?? {}),
+          ...patch,
+        },
+      });
+    },
+    [layers, updateClipById]
   );
 
   const {
@@ -1110,9 +1130,33 @@ export default function VideoEditor() {
         segFiles.push(segName);
       }
 
+      // Boundary transitions (crossfade / dip / wipe) render as their
+      // own segments between re-trimmed clip bodies; without any, the
+      // join runs over the plain segments exactly as before. A failed
+      // transition render fails the export with the step named.
+      const transitionItems = videoClips.map((clip) => ({
+        duration:
+          (clip.sourceEnd ?? clip.duration ?? 0) - (clip.sourceStart ?? 0),
+        transitionIn: clip.transitionIn,
+      }));
+      const transitionPlan = planBoundaryTransitions(transitionItems);
+      let joinFiles = segFiles;
+      let transitionTempFiles = [];
+      if (transitionPlan.boundaries.length) {
+        const rendered = await renderBoundaryTransitions({
+          execStep: (label, args) => execWithTimeout(args, 240000, label),
+          plan: transitionPlan,
+          items: transitionItems,
+          segFiles,
+          setMessage,
+        });
+        joinFiles = rendered.joinFiles;
+        transitionTempFiles = rendered.tempFiles;
+      }
+
       await ffmpeg.writeFile(
         'concat.txt',
-        segFiles.map((f) => `file '${f}'`).join('\n')
+        joinFiles.map((f) => `file '${f}'`).join('\n')
       );
 
       setMessage('Joining clips…');
@@ -1157,6 +1201,9 @@ export default function VideoEditor() {
       for (let i = 0; i < segFiles.length; i++) {
         await deleteExportFile(`in${i}.mp4`);
         await deleteExportFile(segFiles[i]);
+      }
+      for (const name of transitionTempFiles) {
+        await deleteExportFile(name);
       }
       await deleteExportFile('concat.txt');
 
@@ -1889,8 +1936,20 @@ export default function VideoEditor() {
                 <TransitionControls
                   selectedClipId={selectedVideoClip?.id ?? null}
                   clip={selectedVideoClip}
+                  isFirstClip={
+                    selectedVideoClip != null &&
+                    layers
+                      .find((l) => l.id === VIDEO_LAYER_ID)
+                      ?.clips[0]?.id === selectedVideoClip.id
+                  }
+                  onMainTrack={
+                    selectedVideoClip != null &&
+                    findLayerForClip(layers, selectedVideoClip.id)?.id ===
+                      VIDEO_LAYER_ID
+                  }
                   onFadeChange={handleFadeChange}
                   onEffectChange={handleEffectChange}
+                  onTransitionChange={handleTransitionChange}
                 />
               </>
             )}
