@@ -1149,6 +1149,9 @@ export default function VideoEditor() {
           items: transitionItems,
           segFiles,
           setMessage,
+          releaseFile: (name) => {
+            ffmpeg.deleteFile(name).catch(() => {});
+          },
         });
         joinFiles = rendered.joinFiles;
         transitionTempFiles = rendered.tempFiles;
@@ -1337,7 +1340,7 @@ export default function VideoEditor() {
       setMessage(`✅ Export completed! Download started.`);
     } catch (err) {
       console.error(err);
-      setMessage(`❌ Export failed: ${err.message}`);
+      setMessage(`❌ Export failed: ${err?.message || String(err)}`);
     } finally {
       setIsExportingLocal(false);
     }
@@ -1426,7 +1429,7 @@ export default function VideoEditor() {
       setMessage('✅ MP3 download started!');
     } catch (err) {
       console.error(err);
-      setMessage(`❌ Export failed: ${err.message}`);
+      setMessage(`❌ Export failed: ${err?.message || String(err)}`);
     }
   }
 

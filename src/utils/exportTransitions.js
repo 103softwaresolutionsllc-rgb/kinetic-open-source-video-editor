@@ -76,13 +76,20 @@ export function planBoundaryTransitions(items) {
 
 // Render bodies + transition segments into the ffmpeg filesystem.
 // execStep(label, args) must throw on failure (exportVideo's
-// execWithTimeout does). Returns { joinFiles, tempFiles }.
+// execWithTimeout does). releaseFile(name), when provided, is called
+// for each source segment as soon as nothing further needs it — a
+// long transition-heavy export otherwise holds every segment, every
+// re-trimmed body and every transition in the in-browser filesystem
+// at once, and a 15-clip / 13-transition export died mid-render in
+// exactly that state. Segments that ARE join files (untrimmed
+// bodies) are never released here. Returns { joinFiles, tempFiles }.
 export async function renderBoundaryTransitions({
   execStep,
   plan,
   items,
   segFiles,
   setMessage,
+  releaseFile,
 }) {
   const { boundaries, headTrim, tailTrim } = plan;
   const tempFiles = [];
@@ -94,30 +101,38 @@ export async function renderBoundaryTransitions({
     '-ar', '44100',
     '-ac', '2',
   ];
+  // A segment is join-owned when its body is the segment itself
+  // (no trims) — those must survive until the join.
+  const segJoinOwned = items.map(
+    (_, i) => headTrim[i] <= 0 && tailTrim[i] <= 0
+  );
+  const maybeRelease = (k) => {
+    if (k >= 0 && releaseFile && !segJoinOwned[k]) {
+      releaseFile(segFiles[k]);
+    }
+  };
 
   const bodies = [];
+  const joinFiles = [];
   for (let i = 0; i < items.length; i++) {
     const head = headTrim[i];
     const tail = tailTrim[i];
     if (head <= 0 && tail <= 0) {
       bodies.push(segFiles[i]);
-      continue;
+    } else {
+      const name = `tbody${i}.mp4`;
+      const len = Math.max(0.05, items[i].duration - head - tail);
+      await execStep(`Trimming clip ${i + 1} for its transition`, [
+        '-ss', `${head}`,
+        '-i', segFiles[i],
+        '-t', `${len}`,
+        ...encodeArgs,
+        name,
+      ]);
+      tempFiles.push(name);
+      bodies.push(name);
     }
-    const name = `tbody${i}.mp4`;
-    const len = Math.max(0.05, items[i].duration - head - tail);
-    await execStep(`Trimming clip ${i + 1} for its transition`, [
-      '-ss', `${head}`,
-      '-i', segFiles[i],
-      '-t', `${len}`,
-      ...encodeArgs,
-      name,
-    ]);
-    tempFiles.push(name);
-    bodies.push(name);
-  }
 
-  const joinFiles = [];
-  for (let i = 0; i < items.length; i++) {
     const boundary = byIncoming.get(i);
     if (boundary) {
       const a = i - 1;
@@ -165,7 +180,11 @@ export async function renderBoundaryTransitions({
       joinFiles.push(name);
     }
     joinFiles.push(bodies[i]);
+    // Segment i-1 has now served its body and both of its boundary
+    // transitions (i-1 rendered last iteration, i just now).
+    maybeRelease(i - 1);
   }
+  maybeRelease(items.length - 1);
 
   return { joinFiles, tempFiles };
 }

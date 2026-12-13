@@ -14,6 +14,7 @@ import TimelineLayer from './TimelineLayer.jsx';
 import TimelinePlayhead from './TimelinePlayhead.jsx';
 import {
   clipTrimmedDuration,
+  clipTimelineEnd,
   projectDuration,
   parseClipDragId,
   VIDEO_LAYER_ID,
