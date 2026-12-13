@@ -556,44 +556,61 @@ export default function VideoEditor() {
       probe.preload = 'metadata';
       probe.src = url;
 
-      probe.onloadedmetadata = () => {
-        resolve(probe.duration || 0);
+      // No timeout here previously: if neither event ever fired, this
+      // promise never settled and the sequential import loop stalled
+      // on that file — every file after it silently never imported.
+      const timeout = setTimeout(() => finish(0), 10000);
+      const finish = (value) => {
+        clearTimeout(timeout);
+        resolve(value);
         probe.remove();
       };
 
-      probe.onerror = () => {
-        resolve(0);
-        probe.remove();
-      };
+      probe.onloadedmetadata = () => finish(probe.duration || 0);
+      probe.onerror = () => finish(0);
     });
   }
 
   const importMediaFiles = useCallback(
     async (files, layerId, type) => {
       const isVideo = type === 'video';
+      let added = 0;
+      const failedNames = [];
 
       for (const f of files) {
-        const url = URL.createObjectURL(f);
-        const clipDuration = await probeMediaDuration(url, isVideo);
-        const preview = await buildClipPreview(url, type, 0);
+        // One unreadable file must not take the rest of the batch
+        // down with it, and a partial import must say so — previously
+        // a stall or throw mid-batch left the remaining files missing
+        // with no message at all.
+        try {
+          const url = URL.createObjectURL(f);
+          const clipDuration = await probeMediaDuration(url, isVideo);
+          const preview = await buildClipPreview(url, type, 0);
 
-        addClip(layerId, {
-          id: crypto.randomUUID(),
-          file: f,
-          name: f.name,
-          url,
-          type,
-          duration: clipDuration,
-          sourceStart: 0,
-          sourceEnd: clipDuration,
-          fadeIn: 0,
-          fadeOut: 0,
-          volume: 1,
-          muted: false,
-          thumbnail: preview.thumbnail,
-          waveform: preview.waveform,
-        });
+          addClip(layerId, {
+            id: crypto.randomUUID(),
+            file: f,
+            name: f.name,
+            url,
+            type,
+            duration: clipDuration,
+            sourceStart: 0,
+            sourceEnd: clipDuration,
+            fadeIn: 0,
+            fadeOut: 0,
+            volume: 1,
+            muted: false,
+            thumbnail: preview.thumbnail,
+            waveform: preview.waveform,
+          });
+          added += 1;
+        } catch (err) {
+          console.error(err);
+          failedNames.push(f.name);
+        }
       }
+
+      return { added, failedNames };
     },
     [addClip]
   );
@@ -614,8 +631,16 @@ export default function VideoEditor() {
         return;
       }
 
-      await importMediaFiles(filtered, layerId, layerType);
-      setMessage(`✅ Added ${filtered.length} ${layerType} clip(s) to timeline`);
+      const { added, failedNames } = await importMediaFiles(
+        filtered,
+        layerId,
+        layerType
+      );
+      setMessage(
+        failedNames.length
+          ? `Added ${added} of ${filtered.length} ${layerType} clip(s) — couldn't read: ${failedNames.join(', ')}`
+          : `✅ Added ${added} ${layerType} clip(s) to timeline`
+      );
     },
     [importMediaFiles]
   );
@@ -636,14 +661,30 @@ export default function VideoEditor() {
 
   function handleFiles(e) {
     const files = Array.from(e.target.files).filter(isVideoFile);
-    importMediaFiles(files, VIDEO_LAYER_ID, 'video');
     e.target.value = '';
+    importMediaFiles(files, VIDEO_LAYER_ID, 'video').then(
+      ({ added, failedNames }) => {
+        setMessage(
+          failedNames.length
+            ? `Added ${added} of ${files.length} video clip(s) — couldn't read: ${failedNames.join(', ')}`
+            : `✅ Added ${added} video clip(s) to timeline`
+        );
+      }
+    );
   }
 
   function handleAudioFiles(e) {
     const files = Array.from(e.target.files).filter(isAudioFile);
-    importMediaFiles(files, AUDIO_LAYER_ID, 'audio');
     e.target.value = '';
+    importMediaFiles(files, AUDIO_LAYER_ID, 'audio').then(
+      ({ added, failedNames }) => {
+        setMessage(
+          failedNames.length
+            ? `Added ${added} of ${files.length} audio clip(s) — couldn't read: ${failedNames.join(', ')}`
+            : `✅ Added ${added} audio clip(s) to timeline`
+        );
+      }
+    );
   }
 
   const setClipRangeById = useCallback(
