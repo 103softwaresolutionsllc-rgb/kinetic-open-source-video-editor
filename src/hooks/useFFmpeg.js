@@ -12,6 +12,14 @@ const CORE_BASE = `https://unpkg.com/@ffmpeg/core@${CORE_VERSION}/dist/esm`;
 
 const ffmpegInstance = new FFmpeg();
 let listenersAttached = false;
+// Whether the core is actually loaded, tracked OUTSIDE React state:
+// an in-flight export holds the load/terminate closures from the
+// render that started it, and the `loaded` state variable in that
+// closure stays true after terminate() — so a reload guarded on the
+// state variable silently no-ops and the next exec dies with
+// 'ffmpeg is not loaded'. This flag is set only by load() and
+// terminate() themselves, so it is true in every closure.
+let coreLoaded = false;
 
 // Ring buffer of the most recent FFmpeg log lines. ffmpeg.exec reports
 // failure only as a non-zero exit code, so when an export step fails the
@@ -30,7 +38,7 @@ export function useFFmpeg() {
   const loadPromiseRef = useRef(null);
 
   async function load() {
-    if (loaded) return;
+    if (coreLoaded) return;
     // Concurrent callers (e.g. Preload clicked, then Export a moment
     // later) must await the SAME in-flight load — returning early here
     // would let an export start against an FFmpeg that isn't loaded yet.
@@ -66,6 +74,7 @@ export function useFFmpeg() {
             'application/wasm'
           ),
         });
+        coreLoaded = true;
         setLoaded(true);
       } catch (err) {
         console.error('FFmpeg failed to load:', err);
@@ -88,6 +97,7 @@ export function useFFmpeg() {
     } catch {
       // Already terminated — nothing to do.
     }
+    coreLoaded = false;
     setLoaded(false);
     setProgress(0);
   }
