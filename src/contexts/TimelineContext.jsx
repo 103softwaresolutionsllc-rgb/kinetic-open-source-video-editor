@@ -61,10 +61,14 @@ function layerIsLocked(state, layerId) {
 }
 
 function packLayerClips(clips) {
-  const sorted = [...clips].sort(
-    (a, b) => (a.timelineStart ?? 0) - (b.timelineStart ?? 0)
-  );
-  return recalcSequentialTimelineStarts(sorted);
+  // The array order IS the sequence: assign sequential starts in the
+  // order given. This must NOT sort by the clips' current timelineStart
+  // values — REORDER_CLIPS splices the array into its new order while
+  // the clips still carry their old starts, and a sort here silently
+  // restored the pre-drag order, making every drag reorder a no-op.
+  // Callers that build an out-of-order array (MOVE_CLIP onto this
+  // layer) order it themselves before packing.
+  return recalcSequentialTimelineStarts(clips);
 }
 
 function packClipsForLayer(layerId, clips) {
@@ -161,9 +165,19 @@ function timelineReducer(state, action) {
             };
           }
           if (layer.id === toLayerId) {
+            // Onto the sequential layer, the drop position is carried
+            // by the moved clip's timelineStart — order the combined
+            // array by start before packing (the packer itself assigns
+            // starts in array order and does not sort).
+            const combined = [...layer.clips, movedClip];
+            if (toLayerId === VIDEO_LAYER_ID) {
+              combined.sort(
+                (a, b) => (a.timelineStart ?? 0) - (b.timelineStart ?? 0)
+              );
+            }
             return {
               ...layer,
-              clips: packClipsForLayer(toLayerId, [...layer.clips, movedClip]),
+              clips: packClipsForLayer(toLayerId, combined),
             };
           }
           return layer;
@@ -347,7 +361,12 @@ function timelineReducer(state, action) {
             timelineStart: dupStart,
           };
 
-          nextClips.push(duplicated);
+          // Insert directly after the original: the packer assigns
+          // starts in array order, so pushing to the end would move
+          // the copy to the end of the sequence (it previously landed
+          // after the original only because the packer sorted).
+          const clipIndex = nextClips.findIndex((c) => c.id === clipId);
+          nextClips.splice(clipIndex + 1, 0, duplicated);
           return {
             ...layer,
             clips: packClipsForLayer(layerId, nextClips),
