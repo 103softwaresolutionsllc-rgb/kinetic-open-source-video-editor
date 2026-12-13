@@ -1220,14 +1220,29 @@ export default function VideoEditor() {
           await ffmpeg.writeFile('Roboto.ttf', new Uint8Array(fontBuffer));
 
           let filterComplex = '[0:v]';
-          textOverlays.forEach((overlay) => {
+          for (let oi = 0; oi < textOverlays.length; oi++) {
+            const overlay = textOverlays[oi];
             const { text, fontSize, color, position, startTime, duration } = overlay;
             const enable = `between(t,${startTime},${startTime + duration})`;
             const colorHex = color.replace('#', '0x');
-            const x = `w*${position.x}/100`;
-            const y = `h*${position.y}/100`;
-            filterComplex += `,drawtext=text='${text.replace(/'/g, "\\'")}':fontfile=Roboto.ttf:fontsize=${fontSize}:fontcolor=${colorHex}:x=${x}:y=${y}:enable='${enable}'`;
-          });
+            if (overlay.animation === 'roll-up') {
+              // Rolling credits: the text block scrolls from below
+              // the frame to above it across the overlay's duration.
+              // The text goes through a textfile so multi-line
+              // credits survive the filtergraph intact; text_h in
+              // the y expression makes the scroll distance exact for
+              // any block height — at startTime the block is fully
+              // below the frame, at startTime+duration fully above.
+              const textFile = `rolltext${oi}.txt`;
+              await ffmpeg.writeFile(textFile, text);
+              const lineSpacing = Math.max(4, Math.round(fontSize * 0.8));
+              filterComplex += `,drawtext=textfile=${textFile}:fontfile=Roboto.ttf:fontsize=${fontSize}:fontcolor=${colorHex}:line_spacing=${lineSpacing}:x=(w-text_w)/2:y=h-(t-${startTime})*(h+text_h)/${duration}:enable='${enable}'`;
+            } else {
+              const x = `w*${position.x}/100`;
+              const y = `h*${position.y}/100`;
+              filterComplex += `,drawtext=text='${text.replace(/'/g, "\\'")}':fontfile=Roboto.ttf:fontsize=${fontSize}:fontcolor=${colorHex}:x=${x}:y=${y}:enable='${enable}'`;
+            }
+          }
 
           await execWithTimeout(
             [

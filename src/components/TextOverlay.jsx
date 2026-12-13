@@ -17,7 +17,8 @@ fontFamily: 'Arial',
 color: '#FFFFFF',
 position: { x: 50, y: 50 },
 duration: 5,
-startTime: 0
+startTime: 0,
+animation: 'none'
 });
 
 const fontFamilies = [
@@ -39,7 +40,8 @@ fontFamily: 'Arial',
 color: '#FFFFFF',
 position: { x: 50, y: 50 },
 duration: 5,
-startTime: Math.round(Math.max(0, currentTime))
+startTime: Math.round(Math.max(0, currentTime)),
+animation: 'none'
 });
 setShowDialog(true);
 }, [currentTime]);
@@ -53,7 +55,8 @@ fontFamily: text.fontFamily,
 color: text.color,
 position: text.position || { x: 50, y: 50 },
 duration: text.duration,
-startTime: text.startTime
+startTime: text.startTime,
+animation: text.animation || 'none'
 });
 setShowDialog(true);
 }, []);
@@ -112,6 +115,7 @@ fontWeight: text.fontFamily === 'Impact' ? 'bold' : 'normal'
 </div>
 <div className="text-meta">
 {formatTime(text.startTime)} — {formatTime(text.startTime + text.duration)}
+{text.animation === 'roll-up' ? ' · Rolling credits' : ''}
 </div>
 <div className="text-actions">
 <button onClick={() => openEditDialog(text)} className="edit-btn">Edit</button>
@@ -184,6 +188,25 @@ onClick={() => setFormData(prev => ({ ...prev, color }))}
 />
 ))}
 </div>
+</div>
+
+<div className="property-group">
+<label>Animation</label>
+<select
+value={formData.animation}
+onChange={(e) => setFormData(prev => ({ ...prev, animation: e.target.value }))}
+className="font-select"
+>
+<option value="none">Static</option>
+<option value="roll-up">Roll up (credits)</option>
+</select>
+{formData.animation === 'roll-up' && (
+<p className="muted">
+The text scrolls from below the frame to above it across the
+duration, centered — one credit per line. Applied during export;
+the Position setting is ignored for rolling credits.
+</p>
+)}
 </div>
 
 <div className="property-group">
