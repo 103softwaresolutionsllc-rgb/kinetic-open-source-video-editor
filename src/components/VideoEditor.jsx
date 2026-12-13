@@ -1170,9 +1170,14 @@ export default function VideoEditor() {
         joinFiles = bodies.joinFiles;
         transitionTempFiles = [...bodies.tempFiles];
 
+        // Ferry through JS memory. The bytes readFile returns can be
+        // a view over the worker's wasm memory, which WebKit refuses
+        // to structured-clone when the data is later posted back
+        // into a fresh worker ('The object can not be cloned') —
+        // copy every file into a plain, self-owned Uint8Array.
         const stash = new Map();
         for (const name of [...segFiles, ...bodies.tempFiles]) {
-          stash.set(name, await ffmpeg.readFile(name, 'binary'));
+          stash.set(name, new Uint8Array(await ffmpeg.readFile(name, 'binary')));
         }
 
         const total = transitionPlan.boundaries.length;
@@ -1191,7 +1196,7 @@ export default function VideoEditor() {
             items: transitionItems,
             segFiles,
           });
-          stash.set(name, await ffmpeg.readFile(name, 'binary'));
+          stash.set(name, new Uint8Array(await ffmpeg.readFile(name, 'binary')));
           transitionTempFiles.push(name);
         }
 
