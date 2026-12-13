@@ -13,6 +13,17 @@ const CORE_BASE = `https://unpkg.com/@ffmpeg/core@${CORE_VERSION}/dist/esm`;
 const ffmpegInstance = new FFmpeg();
 let listenersAttached = false;
 
+// Ring buffer of the most recent FFmpeg log lines. ffmpeg.exec reports
+// failure only as a non-zero exit code, so when an export step fails the
+// log tail is the only evidence of what actually went wrong — keep it
+// available for error messages instead of losing it to the console.
+const recentLogs = [];
+const MAX_RECENT_LOGS = 40;
+
+export function getRecentFFmpegLogs() {
+  return recentLogs.join('\n');
+}
+
 export function useFFmpeg() {
   const [loaded, setLoaded] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -33,6 +44,8 @@ export function useFFmpeg() {
         });
         ffmpegInstance.on('log', ({ message }) => {
           console.debug('[ffmpeg]', message);
+          recentLogs.push(message);
+          if (recentLogs.length > MAX_RECENT_LOGS) recentLogs.shift();
         });
       }
 

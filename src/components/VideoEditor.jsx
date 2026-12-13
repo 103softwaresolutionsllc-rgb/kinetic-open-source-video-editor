@@ -3,7 +3,7 @@ import WaveSurfer from 'wavesurfer.js';
 import MultiLayerTimeline from './MultiLayerTimeline.jsx';
 import TransitionControls from './TransitionControls.jsx';
 import PropertiesInspector from './PropertiesInspector.jsx';
-import { useFFmpeg } from '../hooks/useFFmpeg.js';
+import { useFFmpeg, getRecentFFmpegLogs } from '../hooks/useFFmpeg.js';
 import { useEditor } from '../contexts/EditorContext.jsx';
 import { useTimeline } from '../contexts/TimelineContext.jsx';
 import {
@@ -102,10 +102,17 @@ export default function VideoEditor() {
   // export hangs at 0% forever with no error. Race every export encode
   // against a generous timeout; on timeout, kill the worker so the
   // failure surfaces and FFmpeg can be reloaded for the next attempt.
+  //
+  // ffmpeg.exec also RESOLVES with a non-zero exit code when a command
+  // fails — it does not reject. Every export step must therefore check
+  // the exit code itself: an unchecked failure sails on as if it had
+  // succeeded, fallbacks keyed on `catch` never run, and the export
+  // eventually dies reading a file that was never created, surfacing
+  // only as "Export failed: undefined".
   async function execWithTimeout(args, timeoutMs, label) {
     let timer;
     try {
-      return await Promise.race([
+      const exitCode = await Promise.race([
         ffmpeg.exec(args),
         new Promise((_, reject) => {
           timer = setTimeout(() => {
@@ -119,8 +126,47 @@ export default function VideoEditor() {
           }, timeoutMs);
         }),
       ]);
+      if (exitCode !== 0) {
+        const logs = getRecentFFmpegLogs();
+        throw new Error(
+          `${label} failed (FFmpeg exit code ${exitCode}).` +
+            (logs ? `\nLast FFmpeg output:\n${logs}` : '')
+        );
+      }
+      return exitCode;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  // Delete a file from the FFmpeg in-memory filesystem, ignoring errors
+  // (the file may not exist). Export intermediates are large; leaving
+  // them behind lets repeated attempts accumulate until the wasm memory
+  // ceiling kills a later step.
+  async function deleteExportFile(name) {
+    try {
+      await ffmpeg.deleteFile(name);
+    } catch {
+      // Not present — nothing to clean.
+    }
+  }
+
+  // Verify an export stage actually produced its file. readFile on a
+  // missing file rejects with a bridged error that carries no message,
+  // which is how export failures used to surface as "undefined" — check
+  // explicitly and throw an error that names the stage instead.
+  async function assertExportFile(name, label) {
+    let data = null;
+    try {
+      data = await ffmpeg.readFile(name);
+    } catch {
+      data = null;
+    }
+    if (!data || data.length === 0) {
+      throw new Error(
+        `${label} produced no output file (${name}). The step reported ` +
+          'success but wrote nothing — please try the export again.'
+      );
     }
   }
   const { registerActions, setFFmpegLoaded, brandSettings, setBrandSettings } = useEditor();
@@ -902,6 +948,23 @@ export default function VideoEditor() {
       setMessage('Loading FFmpeg…');
       await load();
 
+      // Clear intermediates left behind by any earlier export attempt in
+      // this session — they accumulate in the in-memory filesystem and
+      // eat into the wasm memory available to this attempt.
+      for (let i = 0; i < 64; i++) {
+        await deleteExportFile(`in${i}.mp4`);
+        await deleteExportFile(`seg${i}.mp4`);
+      }
+      for (const stale of [
+        'concat.txt',
+        'output.mp4',
+        'output_text.mp4',
+        'branded-output.mp4',
+        `output_final.${format}`,
+      ]) {
+        await deleteExportFile(stale);
+      }
+
       // Write the LUT files the export chain references (buildEffectFilters
       // names them via lutExportFileName, so the two can't disagree). At
       // full intensity the registry's original file goes in verbatim; a
@@ -953,6 +1016,7 @@ export default function VideoEditor() {
         // Standardize output resolution to match preset (preserve aspect with padding)
         videoFilters.push(`scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`);
         videoFilters.push(`fps=${fps}`);
+        videoFilters.push('setsar=1');
 
         const includeAudio = shouldEncodeClipAudio(clip, layers);
         const afChain = [...audioFilters];
@@ -961,18 +1025,45 @@ export default function VideoEditor() {
           afChain.push(`volume=${vol}`);
         }
 
+        // Every segment must carry the SAME stream layout — H.264 video
+        // plus AAC stereo 44.1kHz audio — because the join step uses the
+        // concat demuxer, which assumes uniform streams across files.
+        // A clip whose audio is excluded (muted, or not found on any
+        // layer) used to be encoded with no audio stream at all, leaving
+        // the segment set with mixed layouts the join cannot rely on.
+        // Encode a silent track for those clips instead of none.
         await execWithTimeout(
-          [
-            '-ss', `${start}`,
-            '-i', inName,
-            ...(dur ? ['-t', `${dur}`] : []),
-            ...(videoFilters.length ? ['-vf', videoFilters.join(',')] : []),
-            ...(includeAudio && afChain.length ? ['-af', afChain.join(',')] : []),
-            '-c:v', 'libx264',
-            '-preset', 'veryfast',
-            ...(includeAudio ? ['-c:a', 'aac'] : ['-an']),
-            segName,
-          ],
+          includeAudio
+            ? [
+                '-ss', `${start}`,
+                '-i', inName,
+                ...(dur ? ['-t', `${dur}`] : []),
+                ...(videoFilters.length ? ['-vf', videoFilters.join(',')] : []),
+                ...(afChain.length ? ['-af', afChain.join(',')] : []),
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-c:a', 'aac',
+                '-ar', '44100',
+                '-ac', '2',
+                segName,
+              ]
+            : [
+                '-ss', `${start}`,
+                '-i', inName,
+                '-f', 'lavfi',
+                '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+                ...(dur ? ['-t', `${dur}`] : []),
+                '-map', '0:v:0',
+                '-map', '1:a:0',
+                ...(videoFilters.length ? ['-vf', videoFilters.join(',')] : []),
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-c:a', 'aac',
+                '-ar', '44100',
+                '-ac', '2',
+                '-shortest',
+                segName,
+              ],
           Math.max(240000, Math.round((dur ?? clip.duration ?? 5) * 30000)),
           `Encoding clip ${i + 1}`
         );
@@ -1008,12 +1099,27 @@ export default function VideoEditor() {
             '-c:v', 'libx264',
             '-preset', 'veryfast',
             '-c:a', 'aac',
+            '-ar', '44100',
+            '-ac', '2',
             'output.mp4',
           ],
           240000,
           'Joining clips'
         );
       }
+
+      // The join is the step whose silent failure used to surface only
+      // as "Export failed: undefined" at the final read — prove the
+      // joined file exists before any later stage builds on it.
+      await assertExportFile('output.mp4', 'Joining clips');
+
+      // The segments and their inputs are no longer needed; free their
+      // memory before the overlay / conversion stages run.
+      for (let i = 0; i < segFiles.length; i++) {
+        await deleteExportFile(`in${i}.mp4`);
+        await deleteExportFile(segFiles[i]);
+      }
+      await deleteExportFile('concat.txt');
 
       let outputFile = 'output.mp4';
 
@@ -1210,6 +1316,8 @@ export default function VideoEditor() {
         240000,
         'Merging audio'
       );
+
+      await assertExportFile('output.mp3', 'Merging audio');
 
       const data = await ffmpeg.readFile('output.mp3');
 

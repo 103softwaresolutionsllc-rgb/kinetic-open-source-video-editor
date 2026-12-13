@@ -27,7 +27,7 @@ export async function applyBrandToVideo(
   const hasGlow = Boolean(brandSettings.neonGlow);
 
   if (!hasLogo && hasGlow) {
-    await ffmpeg.exec([
+    const glowExit = await ffmpeg.exec([
       '-i',
       inputName,
       '-vf',
@@ -40,6 +40,11 @@ export async function applyBrandToVideo(
       'copy',
       'branded-output.mp4',
     ]);
+    if (glowExit !== 0) {
+      throw new Error(
+        `Applying brand kit failed (FFmpeg exit code ${glowExit}).`
+      );
+    }
     return 'branded-output.mp4';
   }
 
@@ -54,7 +59,7 @@ export async function applyBrandToVideo(
     ? `[0:v]${NEON_GLOW_FILTER}[base];[base][1:v]overlay=${overlayPos}`
     : `[0:v][1:v]overlay=${overlayPos}`;
 
-  await ffmpeg.exec([
+  const brandExit = await ffmpeg.exec([
     '-i',
     inputName,
     '-i',
@@ -69,6 +74,11 @@ export async function applyBrandToVideo(
     'copy',
     'branded-output.mp4',
   ]);
+  if (brandExit !== 0) {
+    throw new Error(
+      `Applying brand kit failed (FFmpeg exit code ${brandExit}).`
+    );
+  }
 
   return 'branded-output.mp4';
 }
