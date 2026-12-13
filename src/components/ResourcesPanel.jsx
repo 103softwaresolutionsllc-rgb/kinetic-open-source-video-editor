@@ -46,11 +46,15 @@ import { isAudioFile, isVideoFile } from '../utils/clipTimeline.js';
 //     be grouped into collections, which live in the same store.
 
 // Starter LUTs are fetched + registered once per session, however often
-// the shelf is opened and closed.
+// the shelf is opened and closed. Each LUT loads independently: one bad
+// file must not sink the other four. A total failure is NOT cached —
+// the previous version cached the first attempt's promise forever, so
+// a single transient fetch failure left the tab on "Loading the
+// bundled LUTs…" for the rest of the session with no way to retry.
 let starterLutsPromise = null;
 function loadStarterLuts() {
   if (!starterLutsPromise) {
-    starterLutsPromise = Promise.all(
+    starterLutsPromise = Promise.allSettled(
       STARTER_LUTS.map(async (entry) => {
         const res = await fetch(lutAssetUrl(entry.file));
         if (!res.ok) {
@@ -60,7 +64,20 @@ function loadStarterLuts() {
         const { id, parsed } = registerLut(entry.name, text);
         return { entry, lutId: id, parsed };
       })
-    );
+    ).then((results) => {
+      const loaded = results
+        .filter((r) => r.status === 'fulfilled')
+        .map((r) => r.value);
+      const failed = results.filter((r) => r.status === 'rejected');
+      if (loaded.length === 0) {
+        starterLutsPromise = null;
+        throw (
+          failed[0]?.reason ??
+          new Error("Couldn't load the bundled LUTs.")
+        );
+      }
+      return { loaded, failedCount: failed.length };
+    });
   }
   return starterLutsPromise;
 }
@@ -199,6 +216,8 @@ export default function ResourcesPanel({
 }) {
   const [tab, setTab] = useState('luts');
   const [starterLuts, setStarterLuts] = useState(null);
+  const [starterLutsFailed, setStarterLutsFailed] = useState(false);
+  const [lutLoadTick, setLutLoadTick] = useState(0);
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const [addingKey, setAddingKey] = useState(null);
@@ -218,16 +237,26 @@ export default function ResourcesPanel({
   useEffect(() => {
     let cancelled = false;
     loadStarterLuts()
-      .then((loaded) => {
-        if (!cancelled) setStarterLuts(loaded);
+      .then(({ loaded, failedCount }) => {
+        if (cancelled) return;
+        setStarterLuts(loaded);
+        setStarterLutsFailed(false);
+        if (failedCount > 0) {
+          setError(
+            `${failedCount} of the bundled LUTs couldn't be loaded; the rest are on the shelf.`
+          );
+        }
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message);
+        if (!cancelled) {
+          setStarterLutsFailed(true);
+          setError(err.message);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [lutLoadTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -644,8 +673,23 @@ export default function ResourcesPanel({
               </p>
             )}
           <div className="resources-grid">
-            {starterLuts === null && !activeCollection && (
+            {starterLuts === null && !starterLutsFailed && !activeCollection && (
               <p className="resources-hint">Loading the bundled LUTs…</p>
+            )}
+            {starterLuts === null && starterLutsFailed && !activeCollection && (
+              <p className="resources-hint">
+                The bundled LUTs couldn't be loaded.{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStarterLutsFailed(false);
+                    setError(null);
+                    setLutLoadTick((n) => n + 1);
+                  }}
+                >
+                  Retry
+                </button>
+              </p>
             )}
             {visibleStarterLuts.map(({ entry, lutId, parsed }) =>
               renderLutCard({

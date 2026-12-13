@@ -90,7 +90,6 @@ export default function VideoEditor() {
   const [textOverlays, setTextOverlays] = useState([]);
   const [cropClip, setCropClip] = useState(null);
   const [cropImage, setCropImage] = useState(null);
-  const [exportProgressLocal, setExportProgressLocal] = useState(0);
   const [isExportingLocal, setIsExportingLocal] = useState(false);
   const [nodeGraph, setNodeGraph] = useState(() => createDefaultNodeGraph());
   const [nodeGraphOpen, setNodeGraphOpen] = useState(false);
@@ -942,7 +941,6 @@ export default function VideoEditor() {
     } = settings;
 
     setIsExportingLocal(true);
-    setExportProgressLocal(0);
 
     try {
       setMessage('Loading FFmpeg…');
@@ -1239,7 +1237,6 @@ export default function VideoEditor() {
       setMessage(`❌ Export failed: ${err.message}`);
     } finally {
       setIsExportingLocal(false);
-      setExportProgressLocal(0);
     }
   }
 
@@ -1977,7 +1974,7 @@ export default function VideoEditor() {
               onExportAudio={exportAudio}
               onLoadFFmpeg={load}
               ffmpegLoaded={loaded}
-              exportProgress={exportProgressLocal}
+              exportProgress={progress}
               isExporting={isExportingLocal}
             />
           </aside>
