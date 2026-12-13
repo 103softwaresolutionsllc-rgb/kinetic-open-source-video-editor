@@ -261,7 +261,14 @@ export default function MultiLayerTimeline({
       handled = true;
     }
 
-    if (over && active.id !== over.id) {
+    // A reposition on a non-main layer is the whole gesture: the
+    // drop branches below must not also fire. They did — dnd-kit's
+    // closest-center collision resolves `over` to a main-layer clip
+    // for a horizontal audio-track drag (the audio track's own clips
+    // are sparse), and the cross-layer branch then MOVED the audio
+    // clip into the video track, shifting every later video clip.
+    // Reposition handled it; nothing else runs.
+    if (!handled && over && active.id !== over.id) {
       const overParsed = parseClipDragId(over.id);
 
       if (overParsed && clip) {
