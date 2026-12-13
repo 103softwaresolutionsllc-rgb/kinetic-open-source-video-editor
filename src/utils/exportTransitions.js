@@ -16,6 +16,16 @@
 // and the ordinary concat join then runs over
 // [body0, T1, body1, T2, body2, …]. A transition render that fails
 // fails the export with the step named — never a silent hard cut.
+//
+// The pieces are exported separately (bodies / one transition / the
+// composition) because exportVideo renders each transition on a
+// FRESH encoder core: measured against this exact workload, the
+// single-threaded core's heap jumps ~150 MB at the first xfade and
+// is never released for the life of the core, so a long
+// transition-heavy export on one core dies with 'memory access out
+// of bounds' wherever the browser's ceiling happens to be. One
+// transition per core keeps every core's peak at one transition's
+// working set.
 
 export const TRANSITION_TYPES = [
   { id: 'none', label: 'None (hard cut)' },
@@ -26,6 +36,14 @@ export const TRANSITION_TYPES = [
 
 const XFADE_NAMES = { crossfade: 'fade', wipe: 'wipeleft' };
 const MIN_BODY_SECONDS = 0.1;
+
+const ENCODE_ARGS = [
+  '-c:v', 'libx264',
+  '-preset', 'veryfast',
+  '-c:a', 'aac',
+  '-ar', '44100',
+  '-ac', '2',
+];
 
 // Pure planning: given the ordered clips with their encoded segment
 // durations, decide each boundary's takes. Returns the boundaries
@@ -74,15 +92,103 @@ export function planBoundaryTransitions(items) {
   return { boundaries, headTrim, tailTrim };
 }
 
-// Render bodies + transition segments into the ffmpeg filesystem.
-// execStep(label, args) must throw on failure (exportVideo's
-// execWithTimeout does). releaseFile(name), when provided, is called
-// for each source segment as soon as nothing further needs it — a
-// long transition-heavy export otherwise holds every segment, every
-// re-trimmed body and every transition in the in-browser filesystem
-// at once, and a 15-clip / 13-transition export died mid-render in
-// exactly that state. Segments that ARE join files (untrimmed
-// bodies) are never released here. Returns { joinFiles, tempFiles }.
+// Render every clip body the plan requires (clips with no trims keep
+// their segment as the body). Returns the join sequence as file
+// names — transition slots appear under their final names
+// (trans<incomingIndex>.mp4) whether or not they are rendered yet —
+// plus the body files created.
+export async function renderBoundaryBodies({
+  execStep,
+  plan,
+  items,
+  segFiles,
+}) {
+  const { boundaries, headTrim, tailTrim } = plan;
+  const byIncoming = new Map(boundaries.map((b) => [b.incomingIndex, b]));
+  const tempFiles = [];
+  const joinFiles = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const boundary = byIncoming.get(i);
+    if (boundary) joinFiles.push(`trans${i}.mp4`);
+
+    const head = headTrim[i];
+    const tail = tailTrim[i];
+    if (head <= 0 && tail <= 0) {
+      joinFiles.push(segFiles[i]);
+    } else {
+      const name = `tbody${i}.mp4`;
+      const len = Math.max(0.05, items[i].duration - head - tail);
+      await execStep(`Trimming clip ${i + 1} for its transition`, [
+        '-ss', `${head}`,
+        '-i', segFiles[i],
+        '-t', `${len}`,
+        ...ENCODE_ARGS,
+        name,
+      ]);
+      tempFiles.push(name);
+      joinFiles.push(name);
+    }
+  }
+
+  return { joinFiles, tempFiles };
+}
+
+// Render ONE boundary's transition segment from the two source
+// segments. Returns the file name (trans<incomingIndex>.mp4).
+export async function renderOneBoundaryTransition({
+  execStep,
+  boundary,
+  items,
+  segFiles,
+}) {
+  const i = boundary.incomingIndex;
+  const a = i - 1;
+  const name = `trans${i}.mp4`;
+  if (boundary.type === 'dip') {
+    await execStep(`Rendering dip transition before clip ${i + 1}`, [
+      '-ss', `${items[a].duration - boundary.aTake}`,
+      '-t', `${boundary.aTake}`,
+      '-i', segFiles[a],
+      '-ss', '0',
+      '-t', `${boundary.bTake}`,
+      '-i', segFiles[i],
+      '-filter_complex',
+      `[0:v]fade=t=out:st=0:d=${boundary.aTake}[va];` +
+        `[1:v]fade=t=in:st=0:d=${boundary.bTake}[vb];` +
+        `[0:a]afade=t=out:st=0:d=${boundary.aTake}[aa];` +
+        `[1:a]afade=t=in:st=0:d=${boundary.bTake}[ab];` +
+        `[va][aa][vb][ab]concat=n=2:v=1:a=1[v][a]`,
+      '-map', '[v]',
+      '-map', '[a]',
+      ...ENCODE_ARGS,
+      name,
+    ]);
+  } else {
+    await execStep(`Rendering transition before clip ${i + 1}`, [
+      '-ss', `${items[a].duration - boundary.aTake}`,
+      '-t', `${boundary.aTake}`,
+      '-i', segFiles[a],
+      '-ss', '0',
+      '-t', `${boundary.bTake}`,
+      '-i', segFiles[i],
+      '-filter_complex',
+      `[0:v][1:v]xfade=transition=${XFADE_NAMES[boundary.type]}:duration=${boundary.duration}:offset=0[v];` +
+        `[0:a][1:a]acrossfade=d=${boundary.duration}[a]`,
+      '-map', '[v]',
+      '-map', '[a]',
+      ...ENCODE_ARGS,
+      name,
+    ]);
+  }
+  return name;
+}
+
+// Bodies + transitions on ONE core (the original composition, kept
+// for callers that do not isolate cores). releaseFile(name), when
+// provided, is called for each source segment as soon as nothing
+// further needs it; segments that ARE join files (untrimmed bodies)
+// are never released. Returns { joinFiles, tempFiles }.
 export async function renderBoundaryTransitions({
   execStep,
   plan,
@@ -92,17 +198,6 @@ export async function renderBoundaryTransitions({
   releaseFile,
 }) {
   const { boundaries, headTrim, tailTrim } = plan;
-  const tempFiles = [];
-  const byIncoming = new Map(boundaries.map((b) => [b.incomingIndex, b]));
-  const encodeArgs = [
-    '-c:v', 'libx264',
-    '-preset', 'veryfast',
-    '-c:a', 'aac',
-    '-ar', '44100',
-    '-ac', '2',
-  ];
-  // A segment is join-owned when its body is the segment itself
-  // (no trims) — those must survive until the join.
   const segJoinOwned = items.map(
     (_, i) => headTrim[i] <= 0 && tailTrim[i] <= 0
   );
@@ -112,77 +207,28 @@ export async function renderBoundaryTransitions({
     }
   };
 
-  const bodies = [];
-  const joinFiles = [];
-  for (let i = 0; i < items.length; i++) {
-    const head = headTrim[i];
-    const tail = tailTrim[i];
-    if (head <= 0 && tail <= 0) {
-      bodies.push(segFiles[i]);
-    } else {
-      const name = `tbody${i}.mp4`;
-      const len = Math.max(0.05, items[i].duration - head - tail);
-      await execStep(`Trimming clip ${i + 1} for its transition`, [
-        '-ss', `${head}`,
-        '-i', segFiles[i],
-        '-t', `${len}`,
-        ...encodeArgs,
-        name,
-      ]);
-      tempFiles.push(name);
-      bodies.push(name);
-    }
-
-    const boundary = byIncoming.get(i);
-    if (boundary) {
-      const a = i - 1;
-      const name = `trans${i}.mp4`;
-      setMessage?.(
-        `Rendering transition ${boundaries.indexOf(boundary) + 1} of ${boundaries.length}…`
-      );
-      if (boundary.type === 'dip') {
-        await execStep(`Rendering dip transition before clip ${i + 1}`, [
-          '-ss', `${items[a].duration - boundary.aTake}`,
-          '-t', `${boundary.aTake}`,
-          '-i', segFiles[a],
-          '-ss', '0',
-          '-t', `${boundary.bTake}`,
-          '-i', segFiles[i],
-          '-filter_complex',
-          `[0:v]fade=t=out:st=0:d=${boundary.aTake}[va];` +
-            `[1:v]fade=t=in:st=0:d=${boundary.bTake}[vb];` +
-            `[0:a]afade=t=out:st=0:d=${boundary.aTake}[aa];` +
-            `[1:a]afade=t=in:st=0:d=${boundary.bTake}[ab];` +
-            `[va][aa][vb][ab]concat=n=2:v=1:a=1[v][a]`,
-          '-map', '[v]',
-          '-map', '[a]',
-          ...encodeArgs,
-          name,
-        ]);
-      } else {
-        await execStep(`Rendering transition before clip ${i + 1}`, [
-          '-ss', `${items[a].duration - boundary.aTake}`,
-          '-t', `${boundary.aTake}`,
-          '-i', segFiles[a],
-          '-ss', '0',
-          '-t', `${boundary.bTake}`,
-          '-i', segFiles[i],
-          '-filter_complex',
-          `[0:v][1:v]xfade=transition=${XFADE_NAMES[boundary.type]}:duration=${boundary.duration}:offset=0[v];` +
-            `[0:a][1:a]acrossfade=d=${boundary.duration}[a]`,
-          '-map', '[v]',
-          '-map', '[a]',
-          ...encodeArgs,
-          name,
-        ]);
-      }
-      tempFiles.push(name);
-      joinFiles.push(name);
-    }
-    joinFiles.push(bodies[i]);
-    // Segment i-1 has now served its body and both of its boundary
-    // transitions (i-1 rendered last iteration, i just now).
-    maybeRelease(i - 1);
+  const { joinFiles, tempFiles } = await renderBoundaryBodies({
+    execStep,
+    plan,
+    items,
+    segFiles,
+  });
+  // A segment is read by its incoming boundary (as B) and its
+  // outgoing boundary (as A); boundaries render in ascending order,
+  // so after boundary j renders, segment j-1 has served both of its
+  // reads. The last segment is done when the loop ends.
+  for (const boundary of boundaries) {
+    setMessage?.(
+      `Rendering transition ${boundaries.indexOf(boundary) + 1} of ${boundaries.length}…`
+    );
+    const name = await renderOneBoundaryTransition({
+      execStep,
+      boundary,
+      items,
+      segFiles,
+    });
+    tempFiles.push(name);
+    maybeRelease(boundary.incomingIndex - 1);
   }
   maybeRelease(items.length - 1);
 

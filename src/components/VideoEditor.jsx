@@ -36,7 +36,8 @@ import {
 import { mixAudioTrackIntoVideo } from '../utils/exportAudioMix.js';
 import {
   planBoundaryTransitions,
-  renderBoundaryTransitions,
+  renderBoundaryBodies,
+  renderOneBoundaryTransition,
 } from '../utils/exportTransitions.js';
 import {
   filterExportAudioClips,
@@ -1148,18 +1149,58 @@ export default function VideoEditor() {
       let joinFiles = segFiles;
       let transitionTempFiles = [];
       if (transitionPlan.boundaries.length) {
-        const rendered = await renderBoundaryTransitions({
-          execStep: (label, args) => execWithTimeout(args, 240000, label),
+        // Phase-isolated transition rendering. Measured against this
+        // exact workload (15 clips, 13 transitions), the
+        // single-threaded core's heap jumps ~150 MB at the first
+        // xfade and is never released for the life of the core; a
+        // one-core export dies with 'memory access out of bounds'
+        // mid-transition-phase wherever the browser's ceiling is.
+        // So: bodies render on the segment core, every transition
+        // renders on its OWN fresh core (files ferried through JS
+        // memory), and the join + later stages run on another fresh
+        // core. No core ever holds more than one transition's
+        // working set.
+        const execStep = (label, args) => execWithTimeout(args, 240000, label);
+        const bodies = await renderBoundaryBodies({
+          execStep,
           plan: transitionPlan,
           items: transitionItems,
           segFiles,
-          setMessage,
-          releaseFile: (name) => {
-            ffmpeg.deleteFile(name).catch(() => {});
-          },
         });
-        joinFiles = rendered.joinFiles;
-        transitionTempFiles = rendered.tempFiles;
+        joinFiles = bodies.joinFiles;
+        transitionTempFiles = [...bodies.tempFiles];
+
+        const stash = new Map();
+        for (const name of [...segFiles, ...bodies.tempFiles]) {
+          stash.set(name, await ffmpeg.readFile(name, 'binary'));
+        }
+
+        const total = transitionPlan.boundaries.length;
+        for (let bi = 0; bi < total; bi++) {
+          const boundary = transitionPlan.boundaries[bi];
+          setMessage(`Rendering transition ${bi + 1} of ${total}…`);
+          terminate();
+          await load();
+          const a = boundary.incomingIndex - 1;
+          const b = boundary.incomingIndex;
+          await ffmpeg.writeFile(segFiles[a], stash.get(segFiles[a]));
+          await ffmpeg.writeFile(segFiles[b], stash.get(segFiles[b]));
+          const name = await renderOneBoundaryTransition({
+            execStep,
+            boundary,
+            items: transitionItems,
+            segFiles,
+          });
+          stash.set(name, await ffmpeg.readFile(name, 'binary'));
+          transitionTempFiles.push(name);
+        }
+
+        setMessage('Joining clips…');
+        terminate();
+        await load();
+        for (const name of joinFiles) {
+          await ffmpeg.writeFile(name, stash.get(name));
+        }
       }
 
       await ffmpeg.writeFile(
