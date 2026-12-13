@@ -166,6 +166,12 @@ class GlGradeRenderer {
     gl.activeTexture(gl.TEXTURE0);
   }
 
+  clear() {
+    const gl = this.gl;
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
   setSize(width, height) {
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;

@@ -184,6 +184,14 @@ export default function PreviewCompositor({
     draw();
   }, [useGl, uniforms, cropUv, videoSize, crop, applySize, draw]);
 
+  // When the active clip goes away (Clear Session, clip removed), the
+  // draw loop stops painting — draw() early-returns on a frameless
+  // video element — so without an explicit clear the canvas keeps
+  // showing the last frame of a clip that no longer exists.
+  useEffect(() => {
+    if (!videoClip) rendererRef.current?.clear();
+  }, [videoClip]);
+
   // Continuous redraw while playing; a single repaint on pause/seek.
   useEffect(() => {
     if (!useGl || !isPlaying) return;
