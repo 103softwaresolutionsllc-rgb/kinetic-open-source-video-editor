@@ -1179,6 +1179,16 @@ export default function VideoEditor() {
         for (const name of [...segFiles, ...bodies.tempFiles]) {
           stash.set(name, new Uint8Array(await ffmpeg.readFile(name, 'binary')));
         }
+        // writeFile TRANSFERS the posted buffer to the worker,
+        // detaching the sender's copy — and an interior segment is
+        // written twice (once as each of its two boundaries' input)
+        // plus again at the join. Posting the stash entry itself
+        // died on the second write with 'An ArrayBuffer is detached
+        // and could not be cloned'. Always post a fresh copy; the
+        // stash entry stays intact for its next write.
+        const writeStashed = async (name) => {
+          await ffmpeg.writeFile(name, new Uint8Array(stash.get(name)));
+        };
 
         const total = transitionPlan.boundaries.length;
         for (let bi = 0; bi < total; bi++) {
@@ -1188,8 +1198,8 @@ export default function VideoEditor() {
           await load();
           const a = boundary.incomingIndex - 1;
           const b = boundary.incomingIndex;
-          await ffmpeg.writeFile(segFiles[a], stash.get(segFiles[a]));
-          await ffmpeg.writeFile(segFiles[b], stash.get(segFiles[b]));
+          await writeStashed(segFiles[a]);
+          await writeStashed(segFiles[b]);
           const name = await renderOneBoundaryTransition({
             execStep,
             boundary,
@@ -1204,7 +1214,7 @@ export default function VideoEditor() {
         terminate();
         await load();
         for (const name of joinFiles) {
-          await ffmpeg.writeFile(name, stash.get(name));
+          await writeStashed(name);
         }
       }
 
