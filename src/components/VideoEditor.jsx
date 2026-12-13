@@ -1128,6 +1128,11 @@ export default function VideoEditor() {
         );
 
         segFiles.push(segName);
+        // The per-clip source copy is dead the moment its segment
+        // exists (every clip gets its own in${i} copy, splits
+        // included). A 15-clip export otherwise holds all 15 sources
+        // in the in-browser filesystem for the entire run.
+        await deleteExportFile(inName);
       }
 
       // Boundary transitions (crossfade / dip / wipe) render as their
@@ -1259,6 +1264,10 @@ export default function VideoEditor() {
             240000,
             'Applying text overlays'
           );
+          // The pre-overlay file is superseded; free it before the
+          // later stages run (stage handoffs keep one movie file in
+          // the in-browser filesystem, not one per stage).
+          await deleteExportFile(outputFile);
           outputFile = 'output_text.mp4';
         } catch (fontErr) {
           console.error('Failed to apply text overlays:', fontErr);
@@ -1270,12 +1279,14 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (brandSettingsAffectExport(brandSettings)) {
         setMessage('Applying brand kit…');
+        const beforeBrand = outputFile;
         outputFile = await applyBrandToVideo(
           ffmpeg,
           fetchFile,
           brandSettings,
           outputFile
         );
+        if (outputFile !== beforeBrand) await deleteExportFile(beforeBrand);
       }
 
       // ─────────────────────────────────────────────
@@ -1283,6 +1294,7 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (audioClips.length > 0) {
         setMessage('Mixing audio track…');
+        const beforeMix = outputFile;
         outputFile = await mixAudioTrackIntoVideo(
           ffmpeg,
           fetchFile,
@@ -1290,6 +1302,7 @@ export default function VideoEditor() {
           audioClips,
           layers
         );
+        if (outputFile !== beforeMix) await deleteExportFile(beforeMix);
       }
 
       // ─────────────────────────────────────────────
