@@ -32,7 +32,7 @@ export async function mixAudioTrackIntoVideo(
     const ss = clip.sourceStart ?? 0;
     const dur = clipTrimmedDuration(clip);
 
-    await ffmpeg.exec([
+    const segExit = await ffmpeg.exec([
       '-ss',
       String(ss),
       '-i',
@@ -47,6 +47,11 @@ export async function mixAudioTrackIntoVideo(
       'aac',
       outName,
     ]);
+    if (segExit !== 0) {
+      throw new Error(
+        `Mixing audio track failed while preparing clip ${i + 1} (FFmpeg exit code ${segExit}).`
+      );
+    }
   }
 
   const delayFilters = sorted
@@ -67,36 +72,33 @@ export async function mixAudioTrackIntoVideo(
 
   const withVideoAudio = `${delayFilters};[0:a]${delayedInputs}amix=inputs=${sorted.length + 1}:duration=longest:normalize=0[outa]`;
 
-  try {
-    await ffmpeg.exec([
-      ...inputArgs,
-      '-filter_complex',
-      withVideoAudio,
-      '-map',
-      '0:v:0',
-      '-map',
-      '[outa]',
-      '-c:v',
-      'copy',
-      '-c:a',
-      'aac',
-      'final_mux.mp4',
-    ]);
-  } catch {
-    await ffmpeg.exec([
-      ...inputArgs,
-      '-filter_complex',
-      audioOnlyMix,
-      '-map',
-      '0:v:0',
-      '-map',
-      '[outa]',
-      '-c:v',
-      'copy',
-      '-c:a',
-      'aac',
-      'final_mux.mp4',
-    ]);
+  // ffmpeg.exec resolves with a non-zero exit code on failure rather
+  // than rejecting, so the fallback must be keyed on the exit code —
+  // and if the fallback fails too, say so instead of returning the
+  // name of a file that was never written.
+  const mixArgs = (filter) => [
+    ...inputArgs,
+    '-filter_complex',
+    filter,
+    '-map',
+    '0:v:0',
+    '-map',
+    '[outa]',
+    '-c:v',
+    'copy',
+    '-c:a',
+    'aac',
+    'final_mux.mp4',
+  ];
+
+  let mixExit = await ffmpeg.exec(mixArgs(withVideoAudio)).catch(() => -1);
+  if (mixExit !== 0) {
+    mixExit = await ffmpeg.exec(mixArgs(audioOnlyMix)).catch(() => -1);
+  }
+  if (mixExit !== 0) {
+    throw new Error(
+      `Mixing audio track failed (FFmpeg exit code ${mixExit}).`
+    );
   }
 
   return 'final_mux.mp4';
