@@ -1058,6 +1058,14 @@ button.primary:hover:not(:disabled) {
 }
 .layer-content {
   position: relative;
+  /* The layer row is display:flex and the header is absolutely
+     positioned, so this is the only in-flow item. Without flex growth
+     its width collapses to zero (every child is absolutely positioned
+     and contributes no intrinsic width), and each clip's percentage
+     left/width resolves against that sliver — all clips stack on top
+     of each other at the track start and cannot be clicked or dragged. */
+  flex: 1 1 auto;
+  min-width: 0;
   margin-left: 40px;
   height: 68px;
   overflow: hidden;

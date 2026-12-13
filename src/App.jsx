@@ -15,6 +15,7 @@ const GITHUB_URL =
 function AppShell() {
   const [theme, setTheme] = useState('dark');
   const [openMenu, setOpenMenu] = useState(null);
+  const [clearArmed, setClearArmed] = useState(false);
   const [showWelcome, setShowWelcome] = useState(true);
   const [showBrandKit, setShowBrandKit] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
@@ -228,7 +229,10 @@ function AppShell() {
               label="📁 Project"
               variant="secondary"
               open={openMenu === 'project'}
-              onOpenChange={(next) => setOpenMenu(next ? 'project' : null)}
+              onOpenChange={(next) => {
+                setOpenMenu(next ? 'project' : null);
+                if (!next) setClearArmed(false);
+              }}
             >
               {(close) => (
                 <>
@@ -251,14 +255,24 @@ function AppShell() {
                     type="button"
                     role="menuitem"
                     className="header-menu-item header-menu-item-danger"
+                    aria-live="polite"
                     onClick={() => {
-                      if (window.confirm('Clear this session? Clips, text, and brand settings will be erased from this tab.')) {
-                        actions?.clearProject?.();
+                      // Two-step in-app confirm instead of window.confirm:
+                      // confirm() silently returns false in embedded
+                      // webviews and iframes without allow-modals, which
+                      // made this item a permanent no-op there.
+                      if (!clearArmed) {
+                        setClearArmed(true);
+                        return;
                       }
+                      actions?.clearProject?.();
+                      setClearArmed(false);
                       close();
                     }}
                   >
-                    🗑️ Clear Session
+                    {clearArmed
+                      ? '⚠️ Click again to erase everything in this tab'
+                      : '🗑️ Clear Session'}
                   </button>
                 </>
               )}

@@ -1,6 +1,15 @@
 import React from 'react';
 import TimelineClip from './TimelineClip.jsx';
-import { isRemovableLayer } from '../utils/clipTimeline.js';
+import { isRemovableLayer, makeClipDragId } from '../utils/clipTimeline.js';
+import { SortableContext } from '@dnd-kit/sortable';
+
+// Clips on a timeline are positioned by time, not by list order, so a
+// drag must never shove neighbouring clips aside — the sorting
+// strategy returns no transform for any item. The dragged clip's
+// floating preview is the DragOverlay in MultiLayerTimeline. The
+// context itself is not optional: without it, useSortable has no
+// registered item order and keyboard dragging cannot work.
+const noShiftStrategy = () => null;
 
 export default function TimelineLayer({
   layer,
@@ -88,6 +97,7 @@ export default function TimelineLayer({
           ))}
         </div>
 
+        <SortableContext items={layer.clips.map((c) => makeClipDragId(layer.id, c.id))} strategy={noShiftStrategy}>
         {layer.clips.map((clip) => (
           <TimelineClip
             key={clip.id}
@@ -99,6 +109,7 @@ export default function TimelineLayer({
             onTrimChange={onTrimChange}
           />
         ))}
+        </SortableContext>
       </div>
     </div>
   );
