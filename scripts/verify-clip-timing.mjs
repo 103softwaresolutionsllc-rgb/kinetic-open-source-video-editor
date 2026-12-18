@@ -19,6 +19,13 @@
 //      them through the same findClipById the editor uses, and their
 //      typed Start / Duration commits take the free-layer paths —
 //      exact reposition, sourceEnd clamp — with neighbours present.
+//   7. Start-commit trim invariance (the Episode 2 regression): a
+//      typed Start must change ONLY timeline position — sourceStart,
+//      sourceEnd and duration are invariant, on free layers and the
+//      main track, for clips trimmed to In = 0 and In > 0. (The live
+//      failure's 1.0s/1.3s In jumps came from the bin's always-live In
+//      slider, not from this path — these checks pin that this path
+//      has no route to those values, which the bin fix relies on.)
 //
 // Usage: node scripts/verify-clip-timing.mjs
 // ─────────────────────────────────────────────────────────────────────────────
@@ -34,9 +41,13 @@ const {
   resolveStartCommit,
   resolveDurationCommit,
 } = await import(join(root, 'src', 'utils', 'clipTimingInput.js'));
-const { VIDEO_LAYER_ID, AUDIO_LAYER_ID, findClipById } = await import(
-  join(root, 'src', 'utils', 'clipTimeline.js')
-);
+const {
+  VIDEO_LAYER_ID,
+  AUDIO_LAYER_ID,
+  findClipById,
+  clipTrimmedDuration,
+  recalcSequentialTimelineStarts,
+} = await import(join(root, 'src', 'utils', 'clipTimeline.js'));
 
 let failures = 0;
 function check(label, ok, detail = '') {
@@ -283,6 +294,174 @@ const audioFloor = resolveDurationCommit(themeClip, 0.05);
 check(
   'audio duration: 0.1s floor, matching the resize handle',
   audioFloor && near(audioFloor.duration, 0.1)
+);
+
+// ── 7. start commits never touch trim ────────────────────────────────────────
+
+// Apply a resolved Start commit the way the timeline reducer does:
+// REPOSITION_CLIP writes only timelineStart (TimelineContext), and a
+// main-track REORDER_CLIPS is followed by the sequential packer, which
+// also writes only timelineStart.
+function applyStartCommit(clips, layerId, commit, clipId) {
+  if (!commit) return clips;
+  if (commit.kind === 'reposition') {
+    return clips.map((c) =>
+      c.id === clipId
+        ? { ...c, timelineStart: Math.max(0, commit.timelineStart) }
+        : c
+    );
+  }
+  if (commit.toIndex === commit.fromIndex) return clips;
+  const sorted = [...clips].sort(
+    (a, b) => (a.timelineStart ?? 0) - (b.timelineStart ?? 0)
+  );
+  const [moved] = sorted.splice(commit.fromIndex, 1);
+  sorted.splice(commit.toIndex, 0, moved);
+  return recalcSequentialTimelineStarts(sorted);
+}
+const trimOf = (c) => [c.sourceStart ?? 0, c.sourceEnd ?? 0, c.duration ?? 0];
+const sameTrim = (a, b) =>
+  trimOf(a).every((v, i) => near(v, trimOf(b)[i])) &&
+  near(clipTrimmedDuration(a), clipTrimmedDuration(b));
+
+// The Episode 2 vo04 shape: a 2.2s voice line, In = 0, on the audio
+// layer. Setting its Start must leave it a 2.2s line.
+const vo04 = {
+  id: 'vo04',
+  type: 'audio',
+  timelineStart: 54.6,
+  sourceStart: 0,
+  sourceEnd: 2.2,
+  duration: 2.2,
+};
+const vo04Commit = resolveStartCommit({
+  layerId: AUDIO_LAYER_ID,
+  clips: [vo04],
+  clipId: 'vo04',
+  targetStart: 60,
+});
+const [vo04After] = applyStartCommit([vo04], AUDIO_LAYER_ID, vo04Commit, 'vo04');
+check(
+  'start invariance: free-layer clip with In = 0 keeps its trim (vo04 shape)',
+  vo04After.timelineStart === 60 && sameTrim(vo04After, vo04),
+  JSON.stringify(vo04After)
+);
+
+// A clip already trimmed to In = 1.3 (one of the two values the live
+// failure produced): a Start commit must preserve that trim exactly,
+// not reset or extend it.
+const preTrimmed = {
+  id: 'vo05',
+  type: 'audio',
+  timelineStart: 61.6,
+  sourceStart: 1.3,
+  sourceEnd: 4.3,
+  duration: 5.0,
+};
+const preCommit = resolveStartCommit({
+  layerId: AUDIO_LAYER_ID,
+  clips: [preTrimmed],
+  clipId: 'vo05',
+  targetStart: 30,
+});
+const [preAfter] = applyStartCommit(
+  [preTrimmed],
+  AUDIO_LAYER_ID,
+  preCommit,
+  'vo05'
+);
+check(
+  'start invariance: free-layer clip with In = 1.3 keeps its trim exactly',
+  preAfter.timelineStart === 30 &&
+    preAfter.sourceStart === 1.3 &&
+    sameTrim(preAfter, preTrimmed),
+  JSON.stringify(preAfter)
+);
+
+// A video clip on an added (free) video layer takes the same
+// reposition path — trim invariant there too.
+const addedVideo = {
+  id: 'av1',
+  type: 'video',
+  timelineStart: 3,
+  sourceStart: 0.5,
+  sourceEnd: 6.5,
+  duration: 9,
+};
+const addedCommit = resolveStartCommit({
+  layerId: 'layer-added-video',
+  clips: [addedVideo],
+  clipId: 'av1',
+  targetStart: 12.5,
+});
+const [addedAfter] = applyStartCommit(
+  [addedVideo],
+  'layer-added-video',
+  addedCommit,
+  'av1'
+);
+check(
+  'start invariance: added video layer clip keeps its trim',
+  addedAfter.timelineStart === 12.5 && sameTrim(addedAfter, addedVideo)
+);
+
+// Main track: a reorder + repack moves positions only — every clip's
+// trim (including a mid-sequence clip trimmed to In = 1.0) survives.
+const mainSeq = [
+  { id: 'm1', type: 'video', timelineStart: 0, sourceStart: 0, sourceEnd: 5, duration: 5 },
+  { id: 'm2', type: 'video', timelineStart: 5, sourceStart: 1.0, sourceEnd: 6.0, duration: 9 },
+  { id: 'm3', type: 'video', timelineStart: 10, sourceStart: 0, sourceEnd: 4, duration: 4 },
+];
+const mainCommit = resolveStartCommit({
+  layerId: VIDEO_LAYER_ID,
+  clips: mainSeq,
+  clipId: 'm1',
+  targetStart: 9,
+});
+const mainAfter = applyStartCommit(mainSeq, VIDEO_LAYER_ID, mainCommit, 'm1');
+check(
+  'start invariance: main-track reorder + repack preserves every trim',
+  mainAfter.every((c) => sameTrim(c, mainSeq.find((o) => o.id === c.id))) &&
+    mainAfter.find((c) => c.id === 'm2').sourceStart === 1.0,
+  JSON.stringify(mainAfter.map(trimOf))
+);
+check(
+  'start invariance: repacked starts are sequential positions only',
+  mainAfter.map((c) => c.id).join(',') === 'm2,m3,m1' &&
+    near(mainAfter[0].timelineStart, 0) &&
+    near(mainAfter[1].timelineStart, 5) &&
+    near(mainAfter[2].timelineStart, 9),
+  JSON.stringify(mainAfter.map((c) => [c.id, c.timelineStart]))
+);
+
+// The observed failure produced In = 1.0 on a 2.2s clip and In = 1.3
+// on a 3.0s clip. Sweep representative Start targets over both shapes:
+// no Start commit, at any target, may write either value (or any
+// trim change at all).
+const observedShapes = [
+  { id: 's22', type: 'audio', timelineStart: 10, sourceStart: 0, sourceEnd: 2.2, duration: 2.2 },
+  { id: 's30', type: 'audio', timelineStart: 20, sourceStart: 0, sourceEnd: 3.0, duration: 3.0 },
+];
+const sweepOk = observedShapes.every((shape) =>
+  [0, 5, shape.timelineStart, 42.5, 500].every((target) => {
+    const commit = resolveStartCommit({
+      layerId: AUDIO_LAYER_ID,
+      clips: observedShapes,
+      clipId: shape.id,
+      targetStart: target,
+    });
+    const [after] = applyStartCommit(
+      observedShapes,
+      AUDIO_LAYER_ID,
+      commit,
+      shape.id
+    ).filter((c) => c.id === shape.id);
+    return after.sourceStart === 0 && sameTrim(after, shape);
+  })
+);
+check(
+  'start invariance: no Start target produces the observed 1.0s/1.3s trims',
+  sweepOk
 );
 
 console.log(
