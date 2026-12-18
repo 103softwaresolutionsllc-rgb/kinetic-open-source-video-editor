@@ -20,6 +20,10 @@ import {
   isVideoFile,
 } from '../utils/clipTimeline.js';
 import {
+  resolveDurationCommit,
+  resolveStartCommit,
+} from '../utils/clipTimingInput.js';
+import {
   applyBrandToVideo,
   brandSettingsAffectExport,
   buildFadeFilters,
@@ -183,6 +187,8 @@ export default function VideoEditor() {
     addClip,
     removeClip,
     updateClip,
+    reorderClips,
+    repositionClip,
     selectClip,
     setCurrentTime,
     setDuration,
@@ -397,6 +403,51 @@ export default function VideoEditor() {
       updateClipById(clipId, { [field]: value });
     },
     [updateClipById]
+  );
+
+  // Numeric Start from the inspector: the same state paths a timeline
+  // drag commits — REPOSITION_CLIP on free layers (exact value, clamp
+  // at 0), REORDER_CLIPS on the packed main track (nearest place in
+  // the sequence). resolveStartCommit decides which, and how far.
+  const handleClipStartChange = useCallback(
+    (clipId, targetSeconds) => {
+      const layer = findLayerForClip(layers, clipId);
+      const clip = layer?.clips.find((c) => c.id === clipId);
+      if (!layer || !clip) return;
+      const commit = resolveStartCommit({
+        layerId: layer.id,
+        clips: layer.clips,
+        clipId,
+        targetStart: targetSeconds,
+      });
+      if (!commit) return;
+      if (commit.kind === 'reposition') {
+        if ((clip.timelineStart ?? 0) !== commit.timelineStart) {
+          repositionClip(layer.id, clipId, commit.timelineStart);
+        }
+      } else if (commit.toIndex !== commit.fromIndex) {
+        reorderClips(layer.id, commit.fromIndex, commit.toIndex);
+      }
+    },
+    [layers, repositionClip, reorderClips]
+  );
+
+  // Numeric Duration from the inspector: the same update the
+  // timeline's right resize handle commits (a sourceEnd move, clamped
+  // to the source media with a 0.1s floor).
+  const handleClipDurationChange = useCallback(
+    (clipId, targetSeconds) => {
+      const layer = findLayerForClip(layers, clipId);
+      const clip = layer?.clips.find((c) => c.id === clipId);
+      if (!layer || !clip) return;
+      const commit = resolveDurationCommit(clip, targetSeconds);
+      if (!commit) return;
+      const currentEnd = clip.sourceEnd ?? clip.end ?? clip.duration ?? 0;
+      if (commit.sourceEnd !== currentEnd) {
+        updateClip(layer.id, clipId, { sourceEnd: commit.sourceEnd });
+      }
+    },
+    [layers, updateClip]
   );
 
   const handleTransitionChange = useCallback(
@@ -2141,7 +2192,17 @@ export default function VideoEditor() {
             </p>
           )}
         </div>
-        <PropertiesInspector clip={selectedVideoClip} onEffectChange={handleEffectChange} />
+        <PropertiesInspector
+          clip={selectedVideoClip}
+          onEffectChange={handleEffectChange}
+          onStartChange={handleClipStartChange}
+          onDurationChange={handleClipDurationChange}
+          onMainTrack={
+            selectedVideoClip != null &&
+            findLayerForClip(layers, selectedVideoClip.id)?.id ===
+              VIDEO_LAYER_ID
+          }
+        />
 
         {exportOpen && (
           <aside className="export-panel" aria-label="Export panel">

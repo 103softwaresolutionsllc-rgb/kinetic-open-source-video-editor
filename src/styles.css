@@ -2776,7 +2776,8 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   margin-bottom: 6px;
 }
 .video-editor .inspector-group select,
-.video-editor .inspector-group input[type="range"] { width: 100%; }
+.video-editor .inspector-group input[type="range"],
+.video-editor .inspector-group input[type="text"] { width: 100%; }
 .video-editor .inspector-note { color: var(--text-secondary, #94a3b8); }
 /* LUT row in the inspector grade section (LUT Phase 1). */
 .video-editor .inspector-lut-name {

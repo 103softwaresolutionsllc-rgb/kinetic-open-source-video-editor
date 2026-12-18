@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { EFFECT_PRESETS, resolveClipGrade } from '../utils/videoEffects.js';
 import { hasLut, registerLut } from '../services/lutRegistry.js';
+import { clipTrimmedDuration } from '../utils/clipTimeline.js';
+import {
+  formatTimeInput,
+  parseTimeInput,
+} from '../utils/clipTimingInput.js';
 
 function fmt(seconds) {
   if (seconds == null || !Number.isFinite(seconds)) return null;
@@ -18,20 +23,66 @@ function clipLength(clip) {
 }
 
 /**
- * Properties inspector (R2): the selected video clip's identity and color
- * grade. Grade values are read through resolveClipGrade — the same unified
- * model the preview compositor and the exporter use — and written through
- * the editor's existing effect-change handler, so what is set here is what
- * renders in both. Fades stay in TransitionControls (bin); text overlays and
- * audio gain keep their own panels.
+ * Properties inspector (R2): the selected video clip's identity, timing
+ * and color grade. Grade values are read through resolveClipGrade — the
+ * same unified model the preview compositor and the exporter use — and
+ * written through the editor's existing effect-change handler, so what
+ * is set here is what renders in both. Timing values (Start, Duration)
+ * are typed as m:ss.s or plain seconds and written through the timing
+ * handlers, which commit through the same timeline state paths as a
+ * drag or a resize. Fades stay in TransitionControls (bin); text
+ * overlays and audio gain keep their own panels.
  */
-export default function PropertiesInspector({ clip, onEffectChange }) {
+export default function PropertiesInspector({
+  clip,
+  onEffectChange,
+  onStartChange,
+  onDurationChange,
+  onMainTrack,
+}) {
   const lutFileRef = useRef(null);
   const [lutError, setLutError] = useState(null);
+  // Drafts hold the text being typed; null means "show the clip's
+  // current value". A commit (Enter or blur) parses the draft — an
+  // invalid draft is simply dropped, so the field reverts to the
+  // clip's real value instead of moving anything.
+  const [startDraft, setStartDraft] = useState(null);
+  const [durationDraft, setDurationDraft] = useState(null);
 
   useEffect(() => {
     setLutError(null);
+    setStartDraft(null);
+    setDurationDraft(null);
   }, [clip?.id]);
+
+  const startSeconds = clip?.timelineStart ?? 0;
+  const durationSeconds = clip ? clipTrimmedDuration(clip) : 0;
+
+  const commitStart = () => {
+    if (!clip || startDraft == null) return;
+    const parsed = parseTimeInput(startDraft);
+    setStartDraft(null);
+    if (parsed != null && Math.abs(parsed - startSeconds) > 0.001) {
+      onStartChange?.(clip.id, parsed);
+    }
+  };
+
+  const commitDuration = () => {
+    if (!clip || durationDraft == null) return;
+    const parsed = parseTimeInput(durationDraft);
+    setDurationDraft(null);
+    if (parsed != null && Math.abs(parsed - durationSeconds) > 0.001) {
+      onDurationChange?.(clip.id, parsed);
+    }
+  };
+
+  const timeFieldKeys = (commit, revert) => ({
+    onKeyDown: (e) => {
+      if (e.key === 'Enter') e.currentTarget.blur();
+      if (e.key === 'Escape') revert();
+    },
+    onBlur: commit,
+  });
 
   if (!clip) {
     return (
@@ -82,6 +133,42 @@ export default function PropertiesInspector({ clip, onEffectChange }) {
         <div className="inspector-row">
           <span>Length</span>
           <span className="time-badge">{length}</span>
+        </div>
+      )}
+
+      {onStartChange && (
+        <div className="inspector-group">
+          <label htmlFor="inspector-clip-start">Start</label>
+          <input
+            id="inspector-clip-start"
+            type="text"
+            inputMode="decimal"
+            value={startDraft ?? formatTimeInput(startSeconds)}
+            onChange={(e) => setStartDraft(e.target.value)}
+            {...timeFieldKeys(commitStart, () => setStartDraft(null))}
+          />
+          {onMainTrack && (
+            <div className="inspector-note">
+              <small>
+                Main track clips play back-to-back, so a start time moves
+                this clip to the nearest place in the sequence.
+              </small>
+            </div>
+          )}
+        </div>
+      )}
+
+      {onDurationChange && (
+        <div className="inspector-group">
+          <label htmlFor="inspector-clip-duration">Duration</label>
+          <input
+            id="inspector-clip-duration"
+            type="text"
+            inputMode="decimal"
+            value={durationDraft ?? formatTimeInput(durationSeconds)}
+            onChange={(e) => setDurationDraft(e.target.value)}
+            {...timeFieldKeys(commitDuration, () => setDurationDraft(null))}
+          />
         </div>
       )}
 
