@@ -23,18 +23,21 @@ function clipLength(clip) {
 }
 
 /**
- * Properties inspector (R2): the selected video clip's identity, timing
- * and color grade. Grade values are read through resolveClipGrade — the
- * same unified model the preview compositor and the exporter use — and
- * written through the editor's existing effect-change handler, so what
- * is set here is what renders in both. Timing values (Start, Duration)
- * are typed as m:ss.s or plain seconds and written through the timing
- * handlers, which commit through the same timeline state paths as a
- * drag or a resize. Fades stay in TransitionControls (bin); text
- * overlays and audio gain keep their own panels.
+ * Properties inspector (R2): the selected clip's identity and timing,
+ * plus — for video clips — its color grade. Grade values are read
+ * through resolveClipGrade — the same unified model the preview
+ * compositor and the exporter use — and written through the editor's
+ * existing effect-change handler, so what is set here is what renders
+ * in both. Timing values (Start, Duration) are typed as m:ss.s or
+ * plain seconds and written through the timing handlers, which commit
+ * through the same timeline state paths as a drag or a resize. Audio
+ * clips have no picture to grade, so for them the inspector shows
+ * identity and timing only. Fades stay in TransitionControls (bin);
+ * text overlays and audio gain keep their own panels.
  */
 export default function PropertiesInspector({
   clip,
+  isAudio = false,
   onEffectChange,
   onStartChange,
   onDurationChange,
@@ -89,15 +92,15 @@ export default function PropertiesInspector({
       <aside className="properties-inspector" aria-label="Properties">
         <h3>Properties</h3>
         <p className="muted">
-          Select a video clip in the bin or timeline to edit its properties.
+          Select a clip in the bin or timeline to edit its properties.
         </p>
       </aside>
     );
   }
 
-  const grade = resolveClipGrade(clip);
+  const grade = isAudio ? null : resolveClipGrade(clip);
   const length = fmt(clipLength(clip));
-  const lutLoaded = grade.lutId ? hasLut(grade.lutId) : false;
+  const lutLoaded = grade?.lutId ? hasLut(grade.lutId) : false;
 
   const handleLutFile = async (e) => {
     const file = e.target.files?.[0];
@@ -127,7 +130,7 @@ export default function PropertiesInspector({
     <aside className="properties-inspector" aria-label="Properties">
       <h3>Properties</h3>
       <div className="inspector-clip-name" title={clip.name || ''}>
-        🎬 {clip.name || 'Untitled clip'}
+        {isAudio ? '🎵' : '🎬'} {clip.name || 'Untitled clip'}
       </div>
       {length && (
         <div className="inspector-row">
@@ -172,6 +175,8 @@ export default function PropertiesInspector({
         </div>
       )}
 
+      {!isAudio && (
+        <>
       <div className="inspector-group">
         <label htmlFor="inspector-effect-preset">Effect Preset</label>
         <select
@@ -301,6 +306,8 @@ export default function PropertiesInspector({
           render exactly what is set here.
         </small>
       </div>
+        </>
+      )}
     </aside>
   );
 }

@@ -15,6 +15,10 @@
 //      the target is an achievable packed start.
 //   5. Duration commits mirror the timeline resize handle: clamped
 //      to the source media, with a 0.1s floor.
+//   6. Audio-layer clips (the inspector follow-up): selection resolves
+//      them through the same findClipById the editor uses, and their
+//      typed Start / Duration commits take the free-layer paths —
+//      exact reposition, sourceEnd clamp — with neighbours present.
 //
 // Usage: node scripts/verify-clip-timing.mjs
 // ─────────────────────────────────────────────────────────────────────────────
@@ -30,7 +34,7 @@ const {
   resolveStartCommit,
   resolveDurationCommit,
 } = await import(join(root, 'src', 'utils', 'clipTimingInput.js'));
-const { VIDEO_LAYER_ID, AUDIO_LAYER_ID } = await import(
+const { VIDEO_LAYER_ID, AUDIO_LAYER_ID, findClipById } = await import(
   join(root, 'src', 'utils', 'clipTimeline.js')
 );
 
@@ -188,6 +192,97 @@ check('duration: NaN is invalid', resolveDurationCommit(clip, NaN) === null);
 check(
   'duration: a clip with no source span resolves to null',
   resolveDurationCommit({ sourceStart: 0, sourceEnd: 0 }, 5) === null
+);
+
+// ── 6. audio-layer clips in the inspector ────────────────────────────────────
+
+const themeClip = {
+  id: 'theme',
+  type: 'audio',
+  timelineStart: 1.0,
+  sourceStart: 0,
+  sourceEnd: 28.5,
+  duration: 28.5,
+};
+const creditsClip = {
+  id: 'credits-theme',
+  type: 'audio',
+  timelineStart: 95.9,
+  sourceStart: 0,
+  sourceEnd: 30.7,
+  duration: 30.7,
+};
+const projectLayers = [
+  {
+    id: VIDEO_LAYER_ID,
+    type: 'video',
+    clips: [{ id: 'v1', type: 'video', timelineStart: 0, sourceStart: 0, sourceEnd: 5, duration: 5 }],
+  },
+  { id: AUDIO_LAYER_ID, type: 'audio', clips: [themeClip, creditsClip] },
+];
+const foundAudio = findClipById(projectLayers, 'theme');
+check(
+  'audio selection: findClipById resolves an audio clip and its layer',
+  foundAudio?.clip.id === 'theme' && foundAudio?.layerId === AUDIO_LAYER_ID
+);
+const foundVideo = findClipById(projectLayers, 'v1');
+check(
+  'audio selection: a video clip still resolves to the video layer',
+  foundVideo?.clip.id === 'v1' && foundVideo?.layerId === VIDEO_LAYER_ID
+);
+check(
+  'audio selection: no selection resolves to null',
+  findClipById(projectLayers, null) === null
+);
+
+const audioClips = [themeClip, creditsClip];
+const audioToZero = resolveStartCommit({
+  layerId: AUDIO_LAYER_ID,
+  clips: audioClips,
+  clipId: 'theme',
+  targetStart: 0,
+});
+check(
+  'audio start: typed 0 lands exactly, neighbours present (intro-theme case)',
+  audioToZero.kind === 'reposition' && audioToZero.timelineStart === 0
+);
+const audioExact = resolveStartCommit({
+  layerId: AUDIO_LAYER_ID,
+  clips: audioClips,
+  clipId: 'theme',
+  targetStart: 42.5,
+});
+check(
+  'audio start: fractional target honoured exactly, never a reorder',
+  audioExact.kind === 'reposition' && near(audioExact.timelineStart, 42.5)
+);
+const audioClamp = resolveStartCommit({
+  layerId: AUDIO_LAYER_ID,
+  clips: audioClips,
+  clipId: 'credits-theme',
+  targetStart: -2,
+});
+check(
+  'audio start: negative clamps to 0 on the audio layer too',
+  audioClamp.kind === 'reposition' && audioClamp.timelineStart === 0
+);
+
+const audioTrim = resolveDurationCommit(themeClip, 20);
+check(
+  'audio duration: trimming moves sourceEnd, start untouched',
+  audioTrim && near(audioTrim.sourceEnd, 20) && near(audioTrim.duration, 20)
+);
+const audioClampEnd = resolveDurationCommit(themeClip, 45);
+check(
+  'audio duration: clamped to the source media length',
+  audioClampEnd &&
+    near(audioClampEnd.sourceEnd, 28.5) &&
+    near(audioClampEnd.duration, 28.5)
+);
+const audioFloor = resolveDurationCommit(themeClip, 0.05);
+check(
+  'audio duration: 0.1s floor, matching the resize handle',
+  audioFloor && near(audioFloor.duration, 0.1)
 );
 
 console.log(

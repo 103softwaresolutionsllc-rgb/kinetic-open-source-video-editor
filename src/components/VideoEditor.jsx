@@ -238,6 +238,17 @@ export default function VideoEditor() {
     return layer.clips.find((c) => c.id === selectedClip) ?? null;
   }, [selectedClip, layers]);
 
+  // The properties inspector serves the selected clip on ANY layer.
+  // Its timing handlers are layer-agnostic (free layers reposition
+  // exactly, the main track reorders), so an audio clip gets the same
+  // Start / Duration fields; the inspector itself hides the video-only
+  // grade sections for audio. Video-only panels (transitions,
+  // resources) keep using selectedVideoClip above, unchanged.
+  const selectedInspectorClip = useMemo(() => {
+    if (!selectedClip) return null;
+    return findClipById(layers, selectedClip)?.clip ?? null;
+  }, [selectedClip, layers]);
+
   const hasContent = videoClips.length > 0 || audioClips.length > 0;
 
   const updateClipById = useCallback(
@@ -2193,13 +2204,18 @@ export default function VideoEditor() {
           )}
         </div>
         <PropertiesInspector
-          clip={selectedVideoClip}
+          clip={selectedInspectorClip}
+          isAudio={
+            selectedInspectorClip != null &&
+            findLayerForClip(layers, selectedInspectorClip.id)?.type ===
+              'audio'
+          }
           onEffectChange={handleEffectChange}
           onStartChange={handleClipStartChange}
           onDurationChange={handleClipDurationChange}
           onMainTrack={
-            selectedVideoClip != null &&
-            findLayerForClip(layers, selectedVideoClip.id)?.id ===
+            selectedInspectorClip != null &&
+            findLayerForClip(layers, selectedInspectorClip.id)?.id ===
               VIDEO_LAYER_ID
           }
         />
