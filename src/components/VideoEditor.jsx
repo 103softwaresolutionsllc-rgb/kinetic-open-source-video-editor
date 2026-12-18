@@ -1871,6 +1871,13 @@ export default function VideoEditor() {
                     </div>
 
                     <div className="clip-controls">
+                      {/* Trim/gain controls render only for the selected
+                          clip: a range slider commits onChange the
+                          moment a click lands on its track, so an
+                          always-live In slider inside this clickable
+                          item let a plain selection click silently
+                          re-trim the clip (Episode 2, Dec 18 2026). */}
+                      {selectedClip === clip.id && (<>
                       <div className="range-row">
                         <label>
                           In{' '}
@@ -1939,6 +1946,7 @@ export default function VideoEditor() {
                         )}
                       </div>
 
+                      </>)}
                       <div className="clip-duration-info" style={{ marginTop: 8 }}>
                         Duration:{' '}
                         {fmt(clipTrimmedDuration(clip))}
@@ -2009,6 +2017,13 @@ export default function VideoEditor() {
                     </div>
 
                     <div className="clip-controls">
+                      {/* Trim/gain controls render only for the selected
+                          clip: a range slider commits onChange the
+                          moment a click lands on its track, so an
+                          always-live In slider inside this clickable
+                          item let a plain selection click silently
+                          re-trim the clip (Episode 2, Dec 18 2026). */}
+                      {selectedClip === clip.id && (<>
                       <div className="range-row">
                         <label>
                           In{' '}
@@ -2073,6 +2088,7 @@ export default function VideoEditor() {
                           }
                         />
                       </div>
+                      </>)}
                       <div className="clip-duration-info">
                         Timeline: {fmt(clip.timelineStart ?? 0)} • Duration:{' '}
                         {fmt(clipTrimmedDuration(clip))}
