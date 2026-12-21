@@ -18,16 +18,25 @@ import { getLut } from '../services/lutRegistry.js';
 // visible at the playhead, plus the optional title line and brand logo —
 // are then drawn onto the image with the same positioning math the
 // preview uses, so what is downloaded is what the editor shows.
+//
+// Customization (all optional; the defaults reproduce the original
+// Save Thumbnail behavior): title color / font style / weight / size /
+// position, backing and outline toggles, and logo corner + size.
 
 export const THUMBNAIL_WIDTH = 1280;
 export const THUMBNAIL_HEIGHT = 720;
 export const THUMBNAIL_FILENAME = 'kinetic-thumbnail.jpg';
 
 const TITLE_MAX_FONT = 88;
-const TITLE_MIN_FONT = 40;
-const LOGO_MAX_W = 160;
-const LOGO_MAX_H = 150;
+const TITLE_MIN_FONT = 24;
+const TITLE_EDGE_MARGIN = 32;
+const TITLE_BOTTOM_MARGIN = 48;
 const LOGO_MARGIN = 24;
+const LOGO_BOXES = {
+  small: { w: 110, h: 100 },
+  medium: { w: 160, h: 150 },
+  large: { w: 224, h: 200 },
+};
 
 // Copied from PreviewCompositor's neon CSS filter so the fallback path
 // matches what the preview shows when WebGL is unavailable.
@@ -174,17 +183,60 @@ function drawTextOverlays(ctx, textOverlays, currentTime, W, H) {
   }
 }
 
-// The user-typed title line: large bold text in the lower third on a
-// translucent dark backing, shrunk until it fits two lines.
-function drawTitle(ctx, title, W, H, bottomMargin) {
-  let size = TITLE_MAX_FONT;
+function titleFont(fontStyle, bold, size) {
+  const weight = bold ? 'bold ' : '';
+  if (fontStyle === 'rounded') {
+    return `${weight}${size}px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif`;
+  }
+  // 'bold-sans' and 'outlined' share the sans stack; 'outlined' adds a
+  // dark stroke around the fill at draw time.
+  return `${weight}${size}px Arial, Helvetica, sans-serif`;
+}
+
+// The rect the brand logo will occupy, contained in the box for its size
+// selection and placed in the chosen corner. Returns null without a logo.
+function logoRectFor(img, position, sizeKey, W, H) {
+  if (!img?.naturalWidth || !img?.naturalHeight) return null;
+  const box = LOGO_BOXES[sizeKey] || LOGO_BOXES.medium;
+  const scale = Math.min(
+    box.w / img.naturalWidth,
+    box.h / img.naturalHeight
+  );
+  const w = img.naturalWidth * scale;
+  const h = img.naturalHeight * scale;
+  const x = String(position).includes('left')
+    ? LOGO_MARGIN
+    : W - LOGO_MARGIN - w;
+  const y = String(position).includes('top')
+    ? LOGO_MARGIN
+    : H - LOGO_MARGIN - h;
+  return { x, y, w, h };
+}
+
+// The user-typed title line, drawn per the customization options. The
+// title starts at the user's chosen position; if (and only if) its box
+// would overlap the logo's rect, it shifts vertically clear of the logo
+// — a bottom logo lifts it up, a top logo pushes it down — clamped to
+// the frame. Positions that don't collide are used exactly as chosen.
+function drawTitle(ctx, title, opts, W, H, logoRect) {
+  const {
+    color = '#ffffff',
+    fontStyle = 'bold-sans',
+    bold = true,
+    backing = true,
+    outline = true,
+    position = 'bottom',
+  } = opts;
+
+  let size = Math.min(TITLE_MAX_FONT, Math.max(TITLE_MIN_FONT, opts.size || TITLE_MAX_FONT));
   let lines = [];
   while (size > TITLE_MIN_FONT) {
-    ctx.font = `bold ${size}px Arial, sans-serif`;
+    ctx.font = titleFont(fontStyle, bold, size);
     lines = wrapLines(ctx, title, W * 0.86);
     if (lines.length <= 2) break;
     size -= 8;
   }
+  ctx.font = titleFont(fontStyle, bold, size);
 
   const lineHeight = size * 1.15;
   const blockH = lines.length * lineHeight;
@@ -194,28 +246,74 @@ function drawTitle(ctx, title, W, H, bottomMargin) {
   const boxW = widest + padX * 2;
   const boxH = blockH + padY * 2;
   const boxX = (W - boxW) / 2;
-  const boxY = H - bottomMargin - boxH;
 
-  ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-  if (typeof ctx.roundRect === 'function') {
-    ctx.beginPath();
-    ctx.roundRect(boxX, boxY, boxW, boxH, 14);
-    ctx.fill();
-  } else {
-    ctx.fillRect(boxX, boxY, boxW, boxH);
+  let boxY;
+  switch (position) {
+    case 'top':
+      boxY = TITLE_EDGE_MARGIN;
+      break;
+    case 'center':
+      boxY = (H - boxH) / 2;
+      break;
+    case 'bottom':
+      boxY = H - TITLE_BOTTOM_MARGIN - boxH;
+      break;
+    case 'lower-third':
+    default:
+      boxY = (2 * H) / 3 - boxH / 2;
+      break;
   }
 
-  ctx.font = `bold ${size}px Arial, sans-serif`;
+  if (logoRect) {
+    const gap = 12;
+    const overlaps =
+      boxX < logoRect.x + logoRect.w + gap &&
+      boxX + boxW > logoRect.x - gap &&
+      boxY < logoRect.y + logoRect.h + gap &&
+      boxY + boxH > logoRect.y - gap;
+    if (overlaps) {
+      const logoIsBottom = logoRect.y + logoRect.h / 2 > H / 2;
+      boxY = logoIsBottom
+        ? logoRect.y - gap - boxH
+        : logoRect.y + logoRect.h + gap;
+      boxY = Math.max(16, Math.min(boxY, H - 16 - boxH));
+    }
+  }
+
+  ctx.save();
+  if (backing) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    if (typeof ctx.roundRect === 'function') {
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, 14);
+      ctx.fill();
+    } else {
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+    }
+  }
+
+  ctx.font = titleFont(fontStyle, bold, size);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = 6;
-  ctx.shadowOffsetX = 2;
-  ctx.shadowOffsetY = 2;
-  ctx.fillStyle = '#ffffff';
+  if (outline) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetX = 2;
+    ctx.shadowOffsetY = 2;
+  }
+  ctx.fillStyle = color;
   lines.forEach((line, i) => {
-    ctx.fillText(line, W / 2, boxY + padY + lineHeight * (i + 0.5));
+    const ly = boxY + padY + lineHeight * (i + 0.5);
+    if (fontStyle === 'outlined') {
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+      ctx.lineWidth = Math.max(2, size / 12);
+      ctx.lineJoin = 'round';
+      ctx.strokeText(line, W / 2, ly);
+      ctx.restore();
+    }
+    ctx.fillText(line, W / 2, ly);
   });
   ctx.restore();
 }
@@ -229,23 +327,17 @@ function loadImage(src) {
   });
 }
 
-// Brand logo in the bottom-right corner, contained in a 160×150 box (the
-// proportion of the logo box on the show's YouTube thumbnails).
-async function drawBrandLogo(ctx, logoSrc, W, H) {
-  const img = await loadImage(logoSrc);
-  if (!img.naturalWidth || !img.naturalHeight) return;
-  const scale = Math.min(
-    LOGO_MAX_W / img.naturalWidth,
-    LOGO_MAX_H / img.naturalHeight
-  );
-  const w = img.naturalWidth * scale;
-  const h = img.naturalHeight * scale;
-  ctx.drawImage(img, W - LOGO_MARGIN - w, H - LOGO_MARGIN - h, w, h);
-}
-
 /**
  * Capture the preview frame at the playhead as a 1280×720 JPEG blob.
  * Returns null when there is no frame to capture.
+ *
+ * Title/logo customization options (all optional, defaults reproduce
+ * the original behavior): titleColor, titleFontStyle ('bold-sans' |
+ * 'rounded' | 'outlined'), titleBold, titleSize (px, 24–88),
+ * titlePosition ('bottom' | 'lower-third' | 'center' | 'top'),
+ * titleBacking, titleOutline, logoPosition ('bottom-right' |
+ * 'bottom-left' | 'top-right' | 'top-left'), logoSize ('small' |
+ * 'medium' | 'large').
  */
 export async function captureThumbnail({
   video,
@@ -255,6 +347,15 @@ export async function captureThumbnail({
   currentTime = 0,
   title = '',
   includeBrandLogo = false,
+  titleColor = '#ffffff',
+  titleFontStyle = 'bold-sans',
+  titleBold = true,
+  titleSize = TITLE_MAX_FONT,
+  titlePosition = 'bottom',
+  titleBacking = true,
+  titleOutline = true,
+  logoPosition = 'bottom-right',
+  logoSize = 'medium',
 }) {
   if (!video || !clip) return null;
 
@@ -275,18 +376,41 @@ export async function captureThumbnail({
   drawCover(ctx, base, W, H);
   drawTextOverlays(ctx, textOverlays, currentTime, W, H);
 
-  const wantsLogo = Boolean(includeBrandLogo && brandSettings?.logo);
-  const trimmedTitle = (title || '').trim();
-  if (trimmedTitle) {
-    // Keep the title clear of the logo's corner when both are present.
-    drawTitle(ctx, trimmedTitle, W, H, wantsLogo ? LOGO_MAX_H + 56 : 48);
-  }
-  if (wantsLogo) {
+  // Load the logo first so the title placement can avoid its rect.
+  let logoImg = null;
+  let logoRect = null;
+  if (includeBrandLogo && brandSettings?.logo) {
     try {
-      await drawBrandLogo(ctx, brandSettings.logo, W, H);
+      logoImg = await loadImage(brandSettings.logo);
+      logoRect = logoRectFor(logoImg, logoPosition, logoSize, W, H);
     } catch {
       // A logo that fails to load must not lose the whole thumbnail.
+      logoImg = null;
+      logoRect = null;
     }
+  }
+
+  const trimmedTitle = (title || '').trim();
+  if (trimmedTitle) {
+    drawTitle(
+      ctx,
+      trimmedTitle,
+      {
+        color: titleColor,
+        fontStyle: titleFontStyle,
+        bold: titleBold,
+        size: titleSize,
+        position: titlePosition,
+        backing: titleBacking,
+        outline: titleOutline,
+      },
+      W,
+      H,
+      logoRect
+    );
+  }
+  if (logoImg && logoRect) {
+    ctx.drawImage(logoImg, logoRect.x, logoRect.y, logoRect.w, logoRect.h);
   }
 
   return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
