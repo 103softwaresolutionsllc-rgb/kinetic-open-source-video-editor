@@ -82,6 +82,15 @@ import {
   THUMBNAIL_FILENAME,
 } from '../utils/thumbnailCapture.js';
 
+const THUMB_TITLE_COLORS = [
+  { name: 'White', value: '#ffffff' },
+  { name: 'Yellow', value: '#ffd21f' },
+  { name: 'Black', value: '#111111' },
+  { name: 'ByteBot blue', value: '#35a7ff' },
+  { name: 'Red', value: '#ef4444' },
+  { name: 'Green', value: '#22c55e' },
+];
+
 function fmt(s) {
   if (s == null || isNaN(s)) return '0:00.0';
 
@@ -107,6 +116,15 @@ export default function VideoEditor() {
   const [thumbnailOpen, setThumbnailOpen] = useState(false);
   const [thumbTitle, setThumbTitle] = useState('');
   const [thumbBrand, setThumbBrand] = useState(true);
+  const [thumbTitleColor, setThumbTitleColor] = useState('#ffffff');
+  const [thumbTitleStyle, setThumbTitleStyle] = useState('bold-sans');
+  const [thumbTitleBold, setThumbTitleBold] = useState(true);
+  const [thumbTitleSize, setThumbTitleSize] = useState(88);
+  const [thumbTitlePosition, setThumbTitlePosition] = useState('bottom');
+  const [thumbTitleBacking, setThumbTitleBacking] = useState(true);
+  const [thumbTitleOutline, setThumbTitleOutline] = useState(true);
+  const [thumbLogoPosition, setThumbLogoPosition] = useState('bottom-right');
+  const [thumbLogoSize, setThumbLogoSize] = useState('medium');
   const [textOverlays, setTextOverlays] = useState([]);
   const [cropClip, setCropClip] = useState(null);
   const [cropImage, setCropImage] = useState(null);
@@ -1124,6 +1142,15 @@ export default function VideoEditor() {
         currentTime,
         title: thumbTitle,
         includeBrandLogo: thumbBrand,
+        titleColor: thumbTitleColor,
+        titleFontStyle: thumbTitleStyle,
+        titleBold: thumbTitleBold,
+        titleSize: thumbTitleSize,
+        titlePosition: thumbTitlePosition,
+        titleBacking: thumbTitleBacking,
+        titleOutline: thumbTitleOutline,
+        logoPosition: thumbLogoPosition,
+        logoSize: thumbLogoSize,
       });
       if (!blob) {
         setMessage(
@@ -2607,6 +2634,109 @@ export default function VideoEditor() {
               />
             </div>
             <div className="setting-group">
+              <label>Title color</label>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  flexWrap: 'wrap',
+                }}
+              >
+                {THUMB_TITLE_COLORS.map((c) => (
+                  <button
+                    key={c.value}
+                    type="button"
+                    title={c.name}
+                    aria-label={`Title color ${c.name}`}
+                    aria-pressed={thumbTitleColor === c.value}
+                    onClick={() => setThumbTitleColor(c.value)}
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: '50%',
+                      background: c.value,
+                      border:
+                        thumbTitleColor === c.value
+                          ? '3px solid #35a7ff'
+                          : '2px solid rgba(255,255,255,0.4)',
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  aria-label="Custom title color"
+                  value={thumbTitleColor}
+                  onChange={(e) => setThumbTitleColor(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="setting-group">
+              <label htmlFor="thumbnail-title-style">Title style</label>
+              <select
+                id="thumbnail-title-style"
+                value={thumbTitleStyle}
+                onChange={(e) => setThumbTitleStyle(e.target.value)}
+              >
+                <option value="bold-sans">Bold sans</option>
+                <option value="rounded">Rounded / friendly</option>
+                <option value="outlined">Outlined display</option>
+              </select>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={thumbTitleBold}
+                  onChange={(e) => setThumbTitleBold(e.target.checked)}
+                />{' '}
+                Bold
+              </label>
+            </div>
+            <div className="setting-group">
+              <label htmlFor="thumbnail-title-size">
+                Title size — {thumbTitleSize}px
+              </label>
+              <input
+                id="thumbnail-title-size"
+                type="range"
+                min={40}
+                max={88}
+                step={4}
+                value={thumbTitleSize}
+                onChange={(e) => setThumbTitleSize(Number(e.target.value))}
+              />
+            </div>
+            <div className="setting-group">
+              <label htmlFor="thumbnail-title-position">Title position</label>
+              <select
+                id="thumbnail-title-position"
+                value={thumbTitlePosition}
+                onChange={(e) => setThumbTitlePosition(e.target.value)}
+              >
+                <option value="bottom">Bottom</option>
+                <option value="lower-third">Lower third</option>
+                <option value="center">Center</option>
+                <option value="top">Top</option>
+              </select>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={thumbTitleBacking}
+                  onChange={(e) => setThumbTitleBacking(e.target.checked)}
+                />{' '}
+                Dark backing behind title
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={thumbTitleOutline}
+                  onChange={(e) => setThumbTitleOutline(e.target.checked)}
+                />{' '}
+                Title shadow (outline emphasis)
+              </label>
+            </div>
+            <div className="setting-group">
               <label>
                 <input
                   type="checkbox"
@@ -2614,11 +2744,34 @@ export default function VideoEditor() {
                   disabled={!brandSettings?.logo}
                   onChange={(e) => setThumbBrand(e.target.checked)}
                 />{' '}
-                Include brand logo (bottom-right)
+                Include brand logo
                 {brandSettings?.logo
                   ? ''
                   : ' — no logo set in the Brand Kit, so this is off'}
               </label>
+              <label htmlFor="thumbnail-logo-position">Logo position</label>
+              <select
+                id="thumbnail-logo-position"
+                value={thumbLogoPosition}
+                disabled={!brandSettings?.logo}
+                onChange={(e) => setThumbLogoPosition(e.target.value)}
+              >
+                <option value="bottom-right">Bottom-right</option>
+                <option value="bottom-left">Bottom-left</option>
+                <option value="top-right">Top-right</option>
+                <option value="top-left">Top-left</option>
+              </select>
+              <label htmlFor="thumbnail-logo-size">Logo size</label>
+              <select
+                id="thumbnail-logo-size"
+                value={thumbLogoSize}
+                disabled={!brandSettings?.logo}
+                onChange={(e) => setThumbLogoSize(e.target.value)}
+              >
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+                <option value="large">Large</option>
+              </select>
             </div>
             <div className="export-actions">
               <button
