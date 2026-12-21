@@ -132,20 +132,39 @@ export default function VideoEditor() {
   // succeeded, fallbacks keyed on `catch` never run, and the export
   // eventually dies reading a file that was never created, surfacing
   // only as "Export failed: undefined".
+  // Stage timeouts scale with the amount of timeline the stage
+  // processes: a flat cap starves long projects — on Dec 21, 2026 a
+  // 140s export's full-length conversion stage blew a flat 240s in a
+  // background-throttled tab and the export died at 84% — while a
+  // genuine stall on a short stage should still surface quickly.
+  // 4s of timeout per second of timeline, floored at 240s, capped
+  // at 1800s.
+  function stageTimeoutMs(seconds) {
+    const s = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+    return Math.min(1800000, Math.max(240000, Math.round(s * 4000)));
+  }
+
   async function execWithTimeout(args, timeoutMs, label) {
     let timer;
+    let timeoutError = null;
     try {
       const exitCode = await Promise.race([
         ffmpeg.exec(args),
         new Promise((_, reject) => {
           timer = setTimeout(() => {
-            terminate();
-            reject(
-              new Error(
-                `${label} timed out after ${Math.round(timeoutMs / 1000)}s. ` +
-                  'The encoder stalled — please try again, or use a lower-resolution preset.'
-              )
+            // Build the timeout error BEFORE terminating the core:
+            // terminate() makes the exec promise reject with
+            // 'called FFmpeg.terminate()', and that rejection used
+            // to win this race, so a timeout surfaced as a bare
+            // terminate error with the stage and limit masked. The
+            // stored error lets the catch below surface the real
+            // timeout instead, whichever rejection arrives first.
+            timeoutError = new Error(
+              `${label} timed out after ${Math.round(timeoutMs / 1000)}s. ` +
+                'The encoder stalled — please try again, or use a lower-resolution preset.'
             );
+            terminate();
+            reject(timeoutError);
           }, timeoutMs);
         }),
       ]);
@@ -157,6 +176,9 @@ export default function VideoEditor() {
         );
       }
       return exitCode;
+    } catch (err) {
+      if (timeoutError) throw timeoutError;
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -1314,7 +1336,7 @@ export default function VideoEditor() {
                 '-shortest',
                 segName,
               ],
-          Math.max(240000, Math.round((dur ?? clip.duration ?? 5) * 30000)),
+          stageTimeoutMs(dur ?? clip.duration ?? 5),
           `Encoding clip ${i + 1}`
         );
 
@@ -1346,7 +1368,8 @@ export default function VideoEditor() {
         // memory), and the join + later stages run on another fresh
         // core. No core ever holds more than one transition's
         // working set.
-        const execStep = (label, args) => execWithTimeout(args, 240000, label);
+        const execStep = (label, args, seconds) =>
+          execWithTimeout(args, stageTimeoutMs(seconds), label);
         beginStage();
         const bodies = await renderBoundaryBodies({
           execStep,
@@ -1461,7 +1484,7 @@ export default function VideoEditor() {
             '-c', 'copy',
             'output.mp4',
           ],
-          240000,
+          stageTimeoutMs(totalDuration),
           'Joining clips'
         );
       } catch {
@@ -1478,7 +1501,7 @@ export default function VideoEditor() {
             '-ac', '2',
             'output.mp4',
           ],
-          240000,
+          stageTimeoutMs(totalDuration),
           'Joining clips'
         );
       }
@@ -1549,7 +1572,7 @@ export default function VideoEditor() {
               '-c:a', 'copy',
               'output_text.mp4'
             ],
-            240000,
+            stageTimeoutMs(totalDuration),
             'Applying text overlays'
           );
           // The pre-overlay file is superseded; free it before the
@@ -1633,7 +1656,7 @@ export default function VideoEditor() {
             '-loop', '0',
             'output.gif'
           ],
-          240000,
+          stageTimeoutMs(gifDuration),
           'Generating GIF'
         );
         finalFile = 'output.gif';
@@ -1652,7 +1675,7 @@ export default function VideoEditor() {
             '-b:v', bitrate,
             formattedOut
           ],
-          240000,
+          stageTimeoutMs(totalDuration),
           'Converting format'
         );
         finalFile = formattedOut;
@@ -1742,7 +1765,7 @@ export default function VideoEditor() {
             '-c:a', 'libmp3lame',
             segName,
           ],
-          240000,
+          stageTimeoutMs(dur ?? clip.duration ?? 5),
           `Processing audio ${i + 1}`
         );
 
@@ -1765,7 +1788,7 @@ export default function VideoEditor() {
           '-c', 'copy',
           'output.mp3',
         ],
-        240000,
+        stageTimeoutMs(audioTotal),
         'Merging audio'
       );
 

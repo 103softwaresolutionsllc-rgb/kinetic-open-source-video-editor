@@ -125,7 +125,7 @@ export async function renderBoundaryBodies({
         '-t', `${len}`,
         ...ENCODE_ARGS,
         name,
-      ]);
+      ], len);
       tempFiles.push(name);
       joinFiles.push(name);
     }
@@ -163,7 +163,7 @@ export async function renderOneBoundaryTransition({
       '-map', '[a]',
       ...ENCODE_ARGS,
       name,
-    ]);
+    ], boundary.aTake + boundary.bTake);
   } else {
     await execStep(`Rendering transition before clip ${i + 1}`, [
       '-ss', `${items[a].duration - boundary.aTake}`,
@@ -179,7 +179,7 @@ export async function renderOneBoundaryTransition({
       '-map', '[a]',
       ...ENCODE_ARGS,
       name,
-    ]);
+    ], boundary.aTake + boundary.bTake);
   }
   return name;
 }
