@@ -1280,6 +1280,45 @@ export default function VideoEditor() {
         }
       }
 
+      // Phase isolation for everything the transition path does not
+      // cover. The fresh-core treatment above exists only when a
+      // project HAS boundary transitions; a project with none ran its
+      // whole export on the segment core — every per-clip encode, the
+      // join, then each post-join stage (text overlays, brand kit,
+      // the audio mix, the format conversion), each of those a
+      // full-length encode or a many-input mux on a heap that only
+      // ever ratchets upward. A 28-clip / 14-audio-track export died
+      // exactly there on Dec 21, 2026: 'memory access out of bounds'
+      // in the final conversion, minutes in, after every earlier
+      // stage had succeeded on the same core. So the plain path
+      // ferries its segments to a fresh core for the join (matching
+      // the transition path), and each post-join stage ferries the
+      // current movie file to its own fresh core before it runs. No
+      // core accumulates more than one stage's working set. The
+      // ferry follows the same rules as the transition stash: bytes
+      // are copied into plain self-owned arrays on the way out, and
+      // every write posts a fresh copy, because writeFile transfers
+      // (detaches) the buffer it is handed.
+      const ferryToFreshCore = async (names) => {
+        const stash = new Map();
+        for (const name of names) {
+          stash.set(
+            name,
+            new Uint8Array(await ffmpeg.readFile(name, 'binary'))
+          );
+        }
+        terminate();
+        await load();
+        for (const name of names) {
+          await ffmpeg.writeFile(name, new Uint8Array(stash.get(name)));
+        }
+      };
+
+      if (!transitionPlan.boundaries.length) {
+        setMessage('Joining clips…');
+        await ferryToFreshCore(segFiles);
+      }
+
       await ffmpeg.writeFile(
         'concat.txt',
         joinFiles.map((f) => `file '${f}'`).join('\n')
@@ -1340,6 +1379,9 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (textOverlays.length > 0) {
         setMessage('Applying text overlays…');
+        // A full-length re-encode — it runs on a fresh core, not on
+        // the heap the segment encodes and the join accumulated.
+        await ferryToFreshCore([outputFile]);
         try {
           const fontResponse = await fetch('/fonts/Roboto-Regular.ttf');
           const fontBuffer = await fontResponse.arrayBuffer();
@@ -1397,6 +1439,7 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (brandSettingsAffectExport(brandSettings)) {
         setMessage('Applying brand kit…');
+        await ferryToFreshCore([outputFile]);
         const beforeBrand = outputFile;
         outputFile = await applyBrandToVideo(
           ffmpeg,
@@ -1412,6 +1455,10 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (audioClips.length > 0) {
         setMessage('Mixing audio track…');
+        // The mix prepares one segment per audio clip and then muxes
+        // them all against the movie in a single many-input command —
+        // its own heap peak, so it gets a fresh core too.
+        await ferryToFreshCore([outputFile]);
         const beforeMix = outputFile;
         outputFile = await mixAudioTrackIntoVideo(
           ffmpeg,
@@ -1429,6 +1476,17 @@ export default function VideoEditor() {
       let finalFile = outputFile;
       let mimeType = 'video/mp4';
       let extension = format;
+
+      // The conversion below is another full-length encode (any
+      // non-default resolution takes it, e.g. a 720p export whose
+      // segments are already 720p — it exists to apply the requested
+      // bitrate). It was the stage that died in the Dec 21, 2026
+      // export, running last on the most accumulated heap of the
+      // whole pipeline; on a fresh core it holds only its own
+      // working set.
+      if (format === 'gif' || format !== 'mp4' || resolution !== '1920x1080') {
+        await ferryToFreshCore([outputFile]);
+      }
 
       if (format === 'gif') {
         setMessage('Generating high-quality GIF…');
