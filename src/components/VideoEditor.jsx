@@ -3,7 +3,11 @@ import WaveSurfer from 'wavesurfer.js';
 import MultiLayerTimeline from './MultiLayerTimeline.jsx';
 import TransitionControls from './TransitionControls.jsx';
 import PropertiesInspector from './PropertiesInspector.jsx';
-import { useFFmpeg, getRecentFFmpegLogs } from '../hooks/useFFmpeg.js';
+import {
+  useFFmpeg,
+  getRecentFFmpegLogs,
+  createProgressStages,
+} from '../hooks/useFFmpeg.js';
 import { useEditor } from '../contexts/EditorContext.jsx';
 import { useTimeline } from '../contexts/TimelineContext.jsx';
 import {
@@ -104,7 +108,18 @@ export default function VideoEditor() {
   const [nodeGraphOpen, setNodeGraphOpen] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
 
-  const { ffmpeg, fetchFile, loaded, progress, load, terminate } = useFFmpeg();
+  const {
+    ffmpeg,
+    fetchFile,
+    loaded,
+    progress,
+    load,
+    terminate,
+    beginProgressRun,
+    setProgressStage,
+    completeProgress,
+    endProgressRun,
+  } = useFFmpeg();
 
   // ffmpeg.exec has no built-in timeout: if the wasm worker stalls, an
   // export hangs at 0% forever with no error. Race every export encode
@@ -1110,6 +1125,91 @@ export default function VideoEditor() {
         await ffmpeg.writeFile(fileName, text);
       }
 
+      // Boundary-transition plan, computed up front (it is a pure
+      // function of the clips) because the progress plan below needs
+      // to know whether the transition phase will run at all.
+      const transitionItems = videoClips.map((clip) => ({
+        duration:
+          (clip.sourceEnd ?? clip.duration ?? 0) - (clip.sourceStart ?? 0),
+        transitionIn: clip.transitionIn,
+      }));
+      const transitionPlan = planBoundaryTransitions(transitionItems);
+
+      // Overall-progress plan. The core reports progress per exec,
+      // so without a model the displayed percentage restarts at 0
+      // for every stage — a 28-clip export's bar hit 100% once per
+      // clip encode and again per post-join stage. Enumerate the
+      // stages this run will actually execute, in execution order,
+      // and give each its slice of one 0..100 (see useFFmpeg).
+      // Weights: an encode weighs the seconds of timeline it
+      // processes — each segment its own trimmed duration, and the
+      // full-length passes (text overlays, brand kit, format
+      // conversion) the whole timeline duration. The join weighs 5%
+      // of the timeline (a stream-copy remux; the slice also absorbs
+      // the rare re-encode fallback, which then simply moves through
+      // it more slowly). The transition-bodies pass and each boundary
+      // render weigh 1 apiece (a ≤2s encode plus, per boundary, a
+      // fresh-core reload).
+      const segDurations = videoClips.map((clip) => {
+        const d =
+          (clip.sourceEnd ?? clip.duration ?? 0) - (clip.sourceStart ?? 0);
+        return Number.isFinite(d) && d > 0 ? d : (clip.duration ?? 5);
+      });
+      const totalDuration = segDurations.reduce((a, b) => a + b, 0);
+      const stageWeights = segDurations.map((d) => Math.max(0.1, d));
+      if (transitionPlan.boundaries.length) {
+        for (let k = 0; k <= transitionPlan.boundaries.length; k++) {
+          stageWeights.push(1);
+        }
+      }
+      stageWeights.push(Math.max(1, totalDuration * 0.05)); // join
+      if (textOverlays.length > 0) {
+        stageWeights.push(Math.max(0.1, totalDuration));
+      }
+      if (brandSettingsAffectExport(brandSettings)) {
+        stageWeights.push(Math.max(0.1, totalDuration));
+      }
+      // The audio mix is one stage whose slice the util's substeps
+      // subdivide: one encode per active audio clip, weighted by
+      // that clip's trimmed duration, plus the final mixdown at 5%
+      // of the timeline (video is stream-copied; audio only).
+      const mixClips = filterExportAudioClips(audioClips, layers);
+      let mixSubStages = null;
+      if (mixClips.length > 0) {
+        const mixSubWeights = mixClips.map((clip) =>
+          Math.max(0.1, clipTrimmedDuration(clip))
+        );
+        mixSubWeights.push(Math.max(1, totalDuration * 0.05));
+        mixSubStages = createProgressStages(mixSubWeights);
+        stageWeights.push(mixSubWeights.reduce((a, b) => a + b, 0));
+      }
+      if (
+        format === 'gif' ||
+        format !== 'mp4' ||
+        resolution !== '1920x1080'
+      ) {
+        stageWeights.push(
+          Math.max(0.1, format === 'gif' ? gifDuration : totalDuration)
+        );
+      }
+      const progressPlan = createProgressStages(stageWeights);
+      let currentStageWindow = null;
+      const beginStage = () => {
+        currentStageWindow = progressPlan.beginNext();
+        if (currentStageWindow) {
+          setProgressStage(currentStageWindow.base, currentStageWindow.span);
+        }
+      };
+      const beginMixSubstep = () => {
+        const sub = mixSubStages?.beginNext();
+        if (!sub || !currentStageWindow) return;
+        setProgressStage(
+          currentStageWindow.base + (sub.base / 100) * currentStageWindow.span,
+          (sub.span / 100) * currentStageWindow.span
+        );
+      };
+      beginProgressRun();
+
       const segFiles = [];
       const [widthStr, heightStr] = resolution.split('x');
       const w = Number(widthStr);
@@ -1121,6 +1221,7 @@ export default function VideoEditor() {
         const segName = `seg${i}.mp4`;
 
         setMessage(`Encoding clip ${i + 1} of ${videoClips.length}…`);
+        beginStage();
         await ffmpeg.writeFile(inName, await fetchFile(clip.file));
 
         const start = clip.sourceStart ?? 0;
@@ -1201,13 +1302,9 @@ export default function VideoEditor() {
       // Boundary transitions (crossfade / dip / wipe) render as their
       // own segments between re-trimmed clip bodies; without any, the
       // join runs over the plain segments exactly as before. A failed
-      // transition render fails the export with the step named.
-      const transitionItems = videoClips.map((clip) => ({
-        duration:
-          (clip.sourceEnd ?? clip.duration ?? 0) - (clip.sourceStart ?? 0),
-        transitionIn: clip.transitionIn,
-      }));
-      const transitionPlan = planBoundaryTransitions(transitionItems);
+      // transition render fails the export with the step named. (The
+      // plan itself was computed before the segment loop, for the
+      // progress plan.)
       let joinFiles = segFiles;
       let transitionTempFiles = [];
       if (transitionPlan.boundaries.length) {
@@ -1223,6 +1320,7 @@ export default function VideoEditor() {
         // core. No core ever holds more than one transition's
         // working set.
         const execStep = (label, args) => execWithTimeout(args, 240000, label);
+        beginStage();
         const bodies = await renderBoundaryBodies({
           execStep,
           plan: transitionPlan,
@@ -1256,6 +1354,7 @@ export default function VideoEditor() {
         for (let bi = 0; bi < total; bi++) {
           const boundary = transitionPlan.boundaries[bi];
           setMessage(`Rendering transition ${bi + 1} of ${total}…`);
+          beginStage();
           terminate();
           await load();
           const a = boundary.incomingIndex - 1;
@@ -1325,6 +1424,7 @@ export default function VideoEditor() {
       );
 
       setMessage('Joining clips…');
+      beginStage();
       try {
         await execWithTimeout(
           [
@@ -1379,6 +1479,7 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (textOverlays.length > 0) {
         setMessage('Applying text overlays…');
+        beginStage();
         // A full-length re-encode — it runs on a fresh core, not on
         // the heap the segment encodes and the join accumulated.
         await ferryToFreshCore([outputFile]);
@@ -1439,6 +1540,7 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (brandSettingsAffectExport(brandSettings)) {
         setMessage('Applying brand kit…');
+        beginStage();
         await ferryToFreshCore([outputFile]);
         const beforeBrand = outputFile;
         outputFile = await applyBrandToVideo(
@@ -1455,6 +1557,10 @@ export default function VideoEditor() {
       // ─────────────────────────────────────────────
       if (audioClips.length > 0) {
         setMessage('Mixing audio track…');
+        // The progress plan only has a mix stage when at least one
+        // audio clip survives filtering; with none active the util
+        // runs no encodes and there is no stage to begin.
+        if (mixClips.length > 0) beginStage();
         // The mix prepares one segment per audio clip and then muxes
         // them all against the movie in a single many-input command —
         // its own heap peak, so it gets a fresh core too.
@@ -1465,7 +1571,8 @@ export default function VideoEditor() {
           fetchFile,
           outputFile,
           audioClips,
-          layers
+          layers,
+          mixClips.length > 0 ? beginMixSubstep : null
         );
         if (outputFile !== beforeMix) await deleteExportFile(beforeMix);
       }
@@ -1490,6 +1597,7 @@ export default function VideoEditor() {
 
       if (format === 'gif') {
         setMessage('Generating high-quality GIF…');
+        beginStage();
         await execWithTimeout(
           [
             '-i', outputFile,
@@ -1505,6 +1613,7 @@ export default function VideoEditor() {
         mimeType = 'image/gif';
       } else if (format !== 'mp4' || resolution !== '1920x1080') {
         setMessage(`Converting to ${format.toUpperCase()}…`);
+        beginStage();
         const formattedOut = `output_final.${format}`;
         const formatCodec = format === 'webm' ? ['-c:v', 'libvpx-vp9', '-c:a', 'libopus'] : ['-c:v', 'libx264', '-c:a', 'aac'];
         
@@ -1526,9 +1635,13 @@ export default function VideoEditor() {
       const data = await ffmpeg.readFile(finalFile);
       triggerDownload(data, `kinetic-project.${extension}`, mimeType);
 
+      // The file exists and the download has started — only now may
+      // the overall progress show 100.
+      completeProgress();
       setMessage(`✅ Export completed! Download started.`);
     } catch (err) {
       console.error(err);
+      endProgressRun();
       setMessage(`❌ Export failed: ${err?.message || String(err)}`);
     } finally {
       setIsExportingLocal(false);
@@ -1558,6 +1671,26 @@ export default function VideoEditor() {
 
       await load();
 
+      // Same overall-progress model as exportVideo: one slice per
+      // clip encode (weighted by duration) plus one for the merge,
+      // so the bar climbs 0→100 once instead of once per clip.
+      const audioWeights = exportClips.map((clip) => {
+        const d =
+          (clip.sourceEnd ?? clip.duration ?? 0) - (clip.sourceStart ?? 0);
+        return Math.max(
+          0.1,
+          Number.isFinite(d) && d > 0 ? d : (clip.duration ?? 5)
+        );
+      });
+      const audioTotal = audioWeights.reduce((a, b) => a + b, 0);
+      audioWeights.push(Math.max(1, audioTotal * 0.05)); // merge
+      const audioPlan = createProgressStages(audioWeights);
+      const beginAudioStage = () => {
+        const win = audioPlan.beginNext();
+        if (win) setProgressStage(win.base, win.span);
+      };
+      beginProgressRun();
+
       const segFiles = [];
       const fromAudioTrack = audioClips.length > 0;
 
@@ -1567,6 +1700,7 @@ export default function VideoEditor() {
         const segName = `seg${i}.mp3`;
 
         setMessage(`Processing audio ${i + 1} of ${exportClips.length}…`);
+        beginAudioStage();
 
         await ffmpeg.writeFile(inName, await fetchFile(clip.file));
 
@@ -1596,6 +1730,7 @@ export default function VideoEditor() {
       );
 
       setMessage('Merging audio…');
+      beginAudioStage();
 
       await execWithTimeout(
         [
@@ -1615,9 +1750,11 @@ export default function VideoEditor() {
 
       triggerDownload(data, 'audio.mp3', 'audio/mp3');
 
+      completeProgress();
       setMessage('✅ MP3 download started!');
     } catch (err) {
       console.error(err);
+      endProgressRun();
       setMessage(`❌ Export failed: ${err?.message || String(err)}`);
     }
   }
