@@ -1538,7 +1538,13 @@ export default function VideoEditor() {
           const fontBuffer = await fontResponse.arrayBuffer();
           await ffmpeg.writeFile('Roboto.ttf', new Uint8Array(fontBuffer));
 
-          let filterComplex = '[0:v]';
+          // The input label prefixes the first filter directly. A
+          // comma between '[0:v]' and the first drawtext creates an
+          // empty filter entry and the whole graph fails to initialise
+          // ("No such filter: ''") — that malformed chain is what
+          // dropped every text overlay from exports while the catch
+          // below swallowed the error.
+          const drawtextFilters = [];
           for (let oi = 0; oi < textOverlays.length; oi++) {
             const overlay = textOverlays[oi];
             const { text, fontSize, color, position, startTime, duration } = overlay;
@@ -1555,13 +1561,18 @@ export default function VideoEditor() {
               const textFile = `rolltext${oi}.txt`;
               await ffmpeg.writeFile(textFile, text);
               const lineSpacing = Math.max(4, Math.round(fontSize * 0.8));
-              filterComplex += `,drawtext=textfile=${textFile}:fontfile=Roboto.ttf:fontsize=${fontSize}:fontcolor=${colorHex}:line_spacing=${lineSpacing}:x=(w-text_w)/2:y=h-(t-${startTime})*(h+text_h)/${duration}:enable='${enable}'`;
+              drawtextFilters.push(`drawtext=textfile=${textFile}:fontfile=Roboto.ttf:fontsize=${fontSize}:fontcolor=${colorHex}:line_spacing=${lineSpacing}:x=(w-text_w)/2:y=h-(t-${startTime})*(h+text_h)/${duration}:enable='${enable}'`);
             } else {
-              const x = `w*${position.x}/100`;
-              const y = `h*${position.y}/100`;
-              filterComplex += `,drawtext=text='${text.replace(/'/g, "\\'")}':fontfile=Roboto.ttf:fontsize=${fontSize}:fontcolor=${colorHex}:x=${x}:y=${y}:enable='${enable}'`;
+              // The editor preview centres the text on the overlay's
+              // (x%, y%) point, but drawtext's x/y are the text's
+              // top-left corner — offset by half the text size so the
+              // export lands where the preview shows it.
+              const x = `w*${position.x}/100-text_w/2`;
+              const y = `h*${position.y}/100-text_h/2`;
+              drawtextFilters.push(`drawtext=text='${text.replace(/'/g, "\\'")}':fontfile=Roboto.ttf:fontsize=${fontSize}:fontcolor=${colorHex}:x=${x}:y=${y}:enable='${enable}'`);
             }
           }
+          const filterComplex = '[0:v]' + drawtextFilters.join(',');
 
           await execWithTimeout(
             [
@@ -1581,7 +1592,12 @@ export default function VideoEditor() {
           await deleteExportFile(outputFile);
           outputFile = 'output_text.mp4';
         } catch (fontErr) {
-          console.error('Failed to apply text overlays:', fontErr);
+          // Never ship an export that silently lost its overlays.
+          // Fail the export and name the stage, so the user sees the
+          // problem instead of discovering missing text later.
+          throw new Error(
+            `Applying text overlays failed: ${fontErr.message || fontErr}`
+          );
         }
       }
 
