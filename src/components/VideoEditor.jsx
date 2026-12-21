@@ -1665,7 +1665,7 @@ export default function VideoEditor() {
       // The file exists and the download has started — only now may
       // the overall progress show 100.
       completeProgress();
-      setMessage(`✅ Export completed! Download started.`);
+      setMessage('Your downloads are ready!');
     } catch (err) {
       handleExportFailure(err);
     } finally {
@@ -1871,14 +1871,16 @@ export default function VideoEditor() {
         />
       </div>
 
-      {progress > 0 && progress < 100 && (
-        <div className="progress-container">
-          <div
-            className="progress-bar"
-            style={{ width: `${progress}%` }}
-          />
-
+      {progress > 0 && (
+        <div className="progress-wrap">
           <span className="progress-label">{progress}%</span>
+
+          <div className="progress-container">
+            <div
+              className="progress-bar"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
         </div>
       )}
 

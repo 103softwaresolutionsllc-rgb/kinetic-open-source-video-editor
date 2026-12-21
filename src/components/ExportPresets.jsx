@@ -232,11 +232,14 @@ className="export-button export-button-secondary"
 )}
 
 {isExporting && (
+<div className="export-progress-row">
 <div className="export-progress">
 <div
 className="progress-bar"
 style={{ width: `${exportProgress}%` }}
 />
+</div>
+<span className="export-progress-label">{Math.round(exportProgress)}%</span>
 </div>
 )}
 </div>
