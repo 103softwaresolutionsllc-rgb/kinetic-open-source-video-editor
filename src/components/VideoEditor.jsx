@@ -162,6 +162,33 @@ export default function VideoEditor() {
     }
   }
 
+  // A WebAssembly trap (e.g. "RuntimeError: memory access out of bounds")
+  // corrupts the encoder core's heap: the instance can never run another
+  // command, yet useFFmpeg's module-level coreLoaded flag stays true, so
+  // load() silently no-ops and every later export dies at its first core
+  // operation with the identical error — only a full page reload on a
+  // fresh tab recovered. When an export fails with a trap, terminate the
+  // core so the next attempt (Export or Preload FFmpeg) loads a genuinely
+  // fresh one, and say so in the failure message.
+  function isWasmTrapError(err) {
+    const text = `${err?.name || ''}: ${err?.message || String(err)}`;
+    return /RuntimeError|memory access out of bounds/i.test(text);
+  }
+
+  function handleExportFailure(err) {
+    console.error(err);
+    endProgressRun();
+    if (isWasmTrapError(err)) {
+      terminate();
+      setMessage(
+        `❌ Export failed: ${err?.message || String(err)} ` +
+          'The encoder crashed and has been reset — please export again.'
+      );
+    } else {
+      setMessage(`❌ Export failed: ${err?.message || String(err)}`);
+    }
+  }
+
   // Delete a file from the FFmpeg in-memory filesystem, ignoring errors
   // (the file may not exist). Export intermediates are large; leaving
   // them behind lets repeated attempts accumulate until the wasm memory
@@ -1640,9 +1667,7 @@ export default function VideoEditor() {
       completeProgress();
       setMessage(`✅ Export completed! Download started.`);
     } catch (err) {
-      console.error(err);
-      endProgressRun();
-      setMessage(`❌ Export failed: ${err?.message || String(err)}`);
+      handleExportFailure(err);
     } finally {
       setIsExportingLocal(false);
     }
@@ -1753,9 +1778,7 @@ export default function VideoEditor() {
       completeProgress();
       setMessage('✅ MP3 download started!');
     } catch (err) {
-      console.error(err);
-      endProgressRun();
-      setMessage(`❌ Export failed: ${err?.message || String(err)}`);
+      handleExportFailure(err);
     }
   }
 
