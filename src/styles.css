@@ -525,13 +525,20 @@ button.primary:hover:not(:disabled) {
 }
 
 /* ── PROGRESS BAR ─────────────────────────────────────────────── */
+.progress-wrap {
+  position: relative;
+  /* Room for the percentage chip, which floats above the bar. The
+     chip must live OUTSIDE .progress-container: that box clips its
+     contents (overflow: hidden), which used to swallow the chip. */
+  margin-top: 26px;
+  margin-bottom: 16px;
+}
 .progress-container {
   position: relative;
   background: var(--surface-2);
   border-radius: 99px;
   height: 12px;
   width: 100%;
-  margin-bottom: 16px;
   overflow: hidden;
   border: 1px solid var(--border);
 }
@@ -2439,12 +2446,24 @@ body.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); }
   background: var(--surface-2);
   color: var(--text);
 }
-.export-progress {
+.export-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-top: 10px;
+}
+.export-progress {
+  flex: 1;
   background: var(--surface-2);
   border-radius: 99px;
   height: 8px;
   overflow: hidden;
+}
+.export-progress-label {
+  font-size: 0.75rem;
+  color: var(--accent-2);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* ── TEXT OVERLAYS ────────────────────────────────────────────── */
