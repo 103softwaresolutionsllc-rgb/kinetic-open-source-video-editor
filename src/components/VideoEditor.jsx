@@ -77,6 +77,10 @@ import PreviewCompositor from './PreviewCompositor.jsx';
 import CropTool from './CropTool.jsx';
 import ExportPresets from './ExportPresets.jsx';
 import TextOverlay from './TextOverlay.jsx';
+import {
+  captureThumbnail,
+  THUMBNAIL_FILENAME,
+} from '../utils/thumbnailCapture.js';
 
 function fmt(s) {
   if (s == null || isNaN(s)) return '0:00.0';
@@ -100,6 +104,9 @@ export default function VideoEditor() {
   const [message, setMessage] = useState('Ready. Add a video to get started.');
   const [activeTab, setActiveTab] = useState('clips');
   const [exportOpen, setExportOpen] = useState(false);
+  const [thumbnailOpen, setThumbnailOpen] = useState(false);
+  const [thumbTitle, setThumbTitle] = useState('');
+  const [thumbBrand, setThumbBrand] = useState(true);
   const [textOverlays, setTextOverlays] = useState([]);
   const [cropClip, setCropClip] = useState(null);
   const [cropImage, setCropImage] = useState(null);
@@ -1095,6 +1102,45 @@ export default function VideoEditor() {
   }
 
   // ─────────────────────────────────────────────
+  // Save Thumbnail: capture the preview frame at the playhead (grade,
+  // crop, visible text overlays), plus an optional title line and the
+  // Brand Kit logo, as a 1280×720 JPEG. No export run needed.
+  // ─────────────────────────────────────────────
+  async function handleSaveThumbnail() {
+    const video = videoRef.current;
+    if (!video || !previewVideoClip || previewIsAudio) {
+      setMessage(
+        '📸 Load a video clip and park the playhead on the frame you want first.'
+      );
+      return;
+    }
+
+    try {
+      const blob = await captureThumbnail({
+        video,
+        clip: previewVideoClip,
+        brandSettings,
+        textOverlays,
+        currentTime,
+        title: thumbTitle,
+        includeBrandLogo: thumbBrand,
+      });
+      if (!blob) {
+        setMessage(
+          '📸 Could not capture the current frame — make sure the video is loaded.'
+        );
+        return;
+      }
+      const data = await blob.arrayBuffer();
+      triggerDownload(new Uint8Array(data), THUMBNAIL_FILENAME, 'image/jpeg');
+      setMessage(`📸 Thumbnail saved (${THUMBNAIL_FILENAME}, 1280×720).`);
+    } catch (e) {
+      console.error('Failed to save thumbnail:', e);
+      setMessage('📸 Thumbnail capture failed — see console for details.');
+    }
+  }
+
+  // ─────────────────────────────────────────────
   // Export Video with Settings, Presets, and Overlays
   // ─────────────────────────────────────────────
   async function exportVideo(settings = {}) {
@@ -1994,10 +2040,24 @@ export default function VideoEditor() {
           <button
             type="button"
             className="toolbar-export-btn"
-            onClick={() => setExportOpen((v) => !v)}
+            onClick={() => {
+              setThumbnailOpen(false);
+              setExportOpen((v) => !v);
+            }}
             aria-pressed={exportOpen}
           >
             📤 Export
+          </button>
+          <button
+            type="button"
+            className="toolbar-export-btn"
+            onClick={() => {
+              setExportOpen(false);
+              setThumbnailOpen((v) => !v);
+            }}
+            aria-pressed={thumbnailOpen}
+          >
+            📸 Thumbnail
           </button>
         </div>
       </div>
@@ -2516,6 +2576,59 @@ export default function VideoEditor() {
               exportProgress={progress}
               isExporting={isExportingLocal}
             />
+          </aside>
+        )}
+
+        {thumbnailOpen && (
+          <aside className="export-panel" aria-label="Thumbnail panel">
+            <div className="export-panel-header">
+              <h3>Thumbnail</h3>
+              <button
+                type="button"
+                className="export-panel-close"
+                onClick={() => setThumbnailOpen(false)}
+                aria-label="Close thumbnail panel"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="hint">
+              Captures the frame at the playhead — grade, crop, and any text
+              overlays showing — as a 1280×720 JPEG (YouTube thumbnail size).
+            </p>
+            <div className="setting-group">
+              <label htmlFor="thumbnail-title">Title text (optional)</label>
+              <input
+                id="thumbnail-title"
+                type="text"
+                value={thumbTitle}
+                onChange={(e) => setThumbTitle(e.target.value)}
+                placeholder="e.g. Ep. 102 — The Glitch-Garden Awaits"
+              />
+            </div>
+            <div className="setting-group">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={thumbBrand && Boolean(brandSettings?.logo)}
+                  disabled={!brandSettings?.logo}
+                  onChange={(e) => setThumbBrand(e.target.checked)}
+                />{' '}
+                Include brand logo (bottom-right)
+                {brandSettings?.logo
+                  ? ''
+                  : ' — no logo set in the Brand Kit, so this is off'}
+              </label>
+            </div>
+            <div className="export-actions">
+              <button
+                type="button"
+                className="export-button"
+                onClick={handleSaveThumbnail}
+              >
+                📸 Save Thumbnail
+              </button>
+            </div>
           </aside>
         )}
       </div>
