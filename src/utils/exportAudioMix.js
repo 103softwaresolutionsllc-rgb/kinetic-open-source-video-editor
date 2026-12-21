@@ -4,13 +4,21 @@ import { filterExportAudioClips } from './audioExportFilters.js';
 /**
  * Mix audio-track clips into an exported video file.
  * Returns the output filename (may differ from videoPath).
+ *
+ * reportSubstep, when provided, is called with the index of each
+ * internal encode step before it runs: 0..n-1 for the per-clip
+ * segment encodes and n for the final mixdown, where n is the number
+ * of active clips. It exists purely for overall-progress reporting —
+ * each exec restarts the core's progress ratio, so the caller maps
+ * these substeps into slices of the mix stage's own window.
  */
 export async function mixAudioTrackIntoVideo(
   ffmpeg,
   fetchFile,
   videoPath,
   audioClips,
-  layers
+  layers,
+  reportSubstep = null
 ) {
   const activeClips = filterExportAudioClips(audioClips, layers);
 
@@ -27,6 +35,7 @@ export async function mixAudioTrackIntoVideo(
     const inName = `mixaud_in${i}`;
     const outName = `mixaud_seg${i}.aac`;
 
+    reportSubstep?.(i);
     await ffmpeg.writeFile(inName, await fetchFile(clip.file));
 
     const ss = clip.sourceStart ?? 0;
@@ -91,6 +100,7 @@ export async function mixAudioTrackIntoVideo(
     'final_mux.mp4',
   ];
 
+  reportSubstep?.(sorted.length);
   let mixExit = await ffmpeg.exec(mixArgs(withVideoAudio)).catch(() => -1);
   if (mixExit !== 0) {
     mixExit = await ffmpeg.exec(mixArgs(audioOnlyMix)).catch(() => -1);
