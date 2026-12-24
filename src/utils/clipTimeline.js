@@ -128,6 +128,32 @@ export function parseClipDragId(id) {
   return { layerId: parts[1], clipId: parts.slice(2).join(':') };
 }
 
+/**
+ * Decide whether a clip drag that ended over `dropLayerId` is a
+ * cross-track move, and to where. Returns the target layer id, or
+ * null when the gesture is not a cross-track move.
+ *
+ * Only free (non-main) layers of the SAME type trade clips this way:
+ * an audio clip can move between audio tracks, a video clip between
+ * free video tracks. The main video track is excluded on both sides —
+ * its clips are packed back-to-back and its drops are owned by the
+ * reorder paths, and MOVE_CLIP rewrites a moved clip's type to the
+ * target layer's, so a cross-type drop would silently convert the
+ * clip. Overlap rules on the target stay the free-layer rules the
+ * clip already lives under (free positioning, no packing).
+ */
+export function resolveCrossLayerMove(layers, fromLayerId, dropLayerId) {
+  if (!dropLayerId || dropLayerId === fromLayerId) return null;
+  if (fromLayerId === VIDEO_LAYER_ID || dropLayerId === VIDEO_LAYER_ID) {
+    return null;
+  }
+  const fromLayer = layers.find((l) => l.id === fromLayerId);
+  const toLayer = layers.find((l) => l.id === dropLayerId);
+  if (!fromLayer || !toLayer) return null;
+  if (fromLayer.type !== toLayer.type) return null;
+  return toLayer.id;
+}
+
 export function isAudioFile(file) {
   if (file.type.startsWith('audio/')) return true;
   return /\.(mp3|wav|ogg|m4a|aac|flac|webm)$/i.test(file.name);
