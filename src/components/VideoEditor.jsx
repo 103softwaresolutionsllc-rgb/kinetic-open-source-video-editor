@@ -112,6 +112,13 @@ export default function VideoEditor() {
 
   const [previewClipId, setPreviewClipId] = useState(null);
   const [message, setMessage] = useState('Ready. Add a video to get started.');
+  // The most recent bin/timeline deletion, held for Undo: the clip
+  // object, its layer, and its index there. Its object URL is NOT
+  // revoked while it sits here — revoking is what made deletion
+  // permanent. The expiry timer (or the next deletion) finalizes it.
+  const [pendingRemoval, setPendingRemoval] = useState(null);
+  const pendingRemovalRef = useRef(null);
+  const pendingRemovalTimerRef = useRef(null);
   const [activeTab, setActiveTab] = useState('clips');
   const [exportOpen, setExportOpen] = useState(false);
   const [thumbnailOpen, setThumbnailOpen] = useState(false);
@@ -289,6 +296,13 @@ export default function VideoEditor() {
     loadProject,
     duration,
   } = useTimeline();
+
+  // Latest layers for the deletion-Undo timer: it fires seconds
+  // after the render that scheduled it, and whether the removed
+  // clip's URL is still in use must be judged against the layers as
+  // they are then, not as they were at deletion time.
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
 
   const videoClips = useMemo(
     () => getOrderedVideoClips(layers),
@@ -722,6 +736,17 @@ export default function VideoEditor() {
     setFFmpegLoaded(loaded);
   }, [loaded, setFFmpegLoaded]);
 
+  // Clear the deletion-Undo timer on unmount so it cannot fire into
+  // an unmounted editor.
+  useEffect(() => {
+    return () => {
+      if (pendingRemovalTimerRef.current) {
+        clearTimeout(pendingRemovalTimerRef.current);
+        pendingRemovalTimerRef.current = null;
+      }
+    };
+  }, []);
+
 
   const importMediaFiles = useCallback(
     async (files, layerId, type) => {
@@ -1035,26 +1060,91 @@ export default function VideoEditor() {
     setMessage('🗑️ Text overlay removed.');
   }, []);
 
+  // Finalize the held deletion, if any: revoke the removed clip's
+  // object URL unless a surviving clip still uses it (a duplicate
+  // shares the same URL), and clear the Undo slot. Runs when the
+  // Undo window expires and when a new deletion supersedes the held
+  // one — a deletion is only permanent from this point.
+  const finalizePendingRemoval = useCallback(() => {
+    if (pendingRemovalTimerRef.current) {
+      clearTimeout(pendingRemovalTimerRef.current);
+      pendingRemovalTimerRef.current = null;
+    }
+    const pending = pendingRemovalRef.current;
+    pendingRemovalRef.current = null;
+    setPendingRemoval(null);
+    if (!pending) return;
+    revokeClipMedia(pending.clip, collectMediaUrls(layersRef.current));
+  }, []);
+
+  const undoPendingRemoval = useCallback(() => {
+    if (pendingRemovalTimerRef.current) {
+      clearTimeout(pendingRemovalTimerRef.current);
+      pendingRemovalTimerRef.current = null;
+    }
+    const pending = pendingRemovalRef.current;
+    pendingRemovalRef.current = null;
+    setPendingRemoval(null);
+    if (!pending) return;
+
+    const { clip, layerId, index } = pending;
+    const layer = layersRef.current.find((l) => l.id === layerId);
+    if (!layer) return;
+    if (layer.locked) {
+      setMessage(`Couldn't restore "${clip.name}" — its track is locked.`);
+      return;
+    }
+
+    // ADD_CLIP appends (and, on the main track, packs in array
+    // order), so position is restored explicitly afterwards: a
+    // reorder on the packed main track, a reposition on free layers.
+    // Both are the same state paths a timeline drag commits.
+    addClip(layerId, clip);
+    if (layerId === VIDEO_LAYER_ID) {
+      const fromIndex = layer.clips.length;
+      const toIndex = Math.min(index, layer.clips.length);
+      if (fromIndex !== toIndex) {
+        reorderClips(layerId, fromIndex, toIndex);
+      }
+    } else {
+      repositionClip(layerId, clip.id, clip.timelineStart ?? 0);
+    }
+    selectClip(clip.id, layerId);
+    setMessage(`↩️ Restored "${clip.name}".`);
+  }, [addClip, reorderClips, repositionClip, selectClip]);
+
   const removeClipById = useCallback(
     (clipId) => {
       const found = findClipById(layers, clipId);
       if (!found) return;
 
-      const remainingUrls = collectMediaUrls(
-        layers.map((layer) => ({
-          ...layer,
-          clips: layer.clips.filter((clip) => clip.id !== clipId),
-        }))
+      // A new deletion finalizes the one still held for Undo.
+      finalizePendingRemoval();
+
+      const layer = layers.find((l) => l.id === found.layerId);
+      const index = layer
+        ? layer.clips.findIndex((c) => c.id === clipId)
+        : -1;
+
+      // Hold the clip for Undo instead of revoking its URL here:
+      // the revoke was the point of no return. The clip object keeps
+      // its File and URL, so restoring it is exact.
+      const pending = { clip: found.clip, layerId: found.layerId, index };
+      pendingRemovalRef.current = pending;
+      setPendingRemoval(pending);
+      pendingRemovalTimerRef.current = setTimeout(
+        finalizePendingRemoval,
+        10000
       );
-      revokeClipMedia(found.clip, remainingUrls);
 
       removeClip(found.layerId, clipId);
       if (previewClipId === clipId) {
         setPreviewClipId(null);
         previewIsAudioRef.current = false;
       }
+      setMessage(`🗑️ Removed "${found.clip.name}".`);
     },
-    [layers, removeClip, previewClipId]
+    [layers, removeClip, previewClipId, finalizePendingRemoval]
   );
 
   function previewClip(clip, clipId, layerId) {
@@ -2847,6 +2937,16 @@ export default function VideoEditor() {
         />
 
         <strong>Status:</strong>&nbsp;{message}
+        {pendingRemoval && (
+          <button
+            type="button"
+            className="undo-removal-btn"
+            style={{ marginLeft: 12 }}
+            onClick={undoPendingRemoval}
+          >
+            ↩️ Undo delete
+          </button>
+        )}
       </div>
 
       <div className="note muted">
