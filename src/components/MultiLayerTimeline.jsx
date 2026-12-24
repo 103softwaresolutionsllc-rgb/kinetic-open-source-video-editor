@@ -17,6 +17,7 @@ import {
   clipTimelineEnd,
   projectDuration,
   parseClipDragId,
+  resolveCrossLayerMove,
   VIDEO_LAYER_ID,
 } from '../utils/clipTimeline.js';
 
@@ -233,6 +234,33 @@ export default function MultiLayerTimeline({
     }
   };
 
+  // Which layer row the dragged clip actually ended over, from its
+  // rendered drop rect — the same technique the main-track fallback
+  // below uses. dnd-kit's `over` cannot answer this for a cross-track
+  // drop onto empty track space (it only resolves registered clips,
+  // and closest-center happily names a clip on another track), which
+  // is why cross-track drags used to need a near-vertical drop landing
+  // exactly on a target clip.
+  const resolveDropLayerId = (event) => {
+    const translated = event.active?.rect?.current?.translated;
+    if (!translated || !timelineRef.current) return null;
+    const centerX = translated.left + translated.width / 2;
+    const centerY = translated.top + translated.height / 2;
+    const layerEls = timelineRef.current.querySelectorAll('.timeline-layer');
+    for (const el of layerEls) {
+      const rect = el.getBoundingClientRect();
+      if (
+        centerX >= rect.left &&
+        centerX <= rect.right &&
+        centerY >= rect.top &&
+        centerY <= rect.bottom
+      ) {
+        return el.dataset.layerId ?? null;
+      }
+    }
+    return null;
+  };
+
   const handleDragEnd = (event) => {
     const { active, over, delta } = event;
     const activeParsed = parseClipDragId(active.id);
@@ -247,7 +275,38 @@ export default function MultiLayerTimeline({
     const clip = fromLayer?.clips.find((c) => c.id === clipId);
     let handled = false;
 
+    // Cross-track move first: if the clip was dropped over a
+    // different free track of the same type (another audio track, say),
+    // the gesture is a move, not a reposition — even when it also
+    // travelled horizontally. resolveCrossLayerMove excludes the main
+    // track on both sides, so this cannot recreate the old bug where
+    // a horizontal audio drag landed the clip in the video track: the
+    // drop row here is measured from the pointer's real end position,
+    // not guessed from the nearest clip.
+    if (clip && fromLayerId !== VIDEO_LAYER_ID) {
+      const toLayerId = resolveCrossLayerMove(
+        layers,
+        fromLayerId,
+        resolveDropLayerId(event)
+      );
+      if (toLayerId) {
+        const rawStart =
+          pixelsPerSecond > 0
+            ? (clip.timelineStart ?? 0) + delta.x / pixelsPerSecond
+            : clip.timelineStart ?? 0;
+        moveClip(
+          fromLayerId,
+          toLayerId,
+          clipId,
+          snapStartTime(Math.max(0, rawStart), clip)
+        );
+        selectClip(clipId, toLayerId);
+        handled = true;
+      }
+    }
+
     if (
+      !handled &&
       clip &&
       fromLayerId !== VIDEO_LAYER_ID &&
       Math.abs(delta.x) > 4 &&
