@@ -1,5 +1,8 @@
 import { clipTrimmedDuration } from './clipTimeline.js';
-import { filterExportAudioClips } from './audioExportFilters.js';
+import {
+  filterExportAudioClips,
+  clipAudioFadeOutFilter,
+} from './audioExportFilters.js';
 
 /**
  * Mix audio-track clips into an exported video file.
@@ -41,6 +44,12 @@ export async function mixAudioTrackIntoVideo(
     const ss = clip.sourceStart ?? 0;
     const dur = clipTrimmedDuration(clip);
 
+    // The clip's fade-out is baked into its segment here: the mixdown
+    // below only delays and gains each segment, so a fade applied
+    // there would need segment-local timing the mix graph doesn't
+    // track. Volume stays in the mixdown, where it already lives.
+    const fadeOutFilter = clipAudioFadeOutFilter(clip, dur);
+
     const segExit = await ffmpeg.exec([
       '-ss',
       String(ss),
@@ -48,6 +57,7 @@ export async function mixAudioTrackIntoVideo(
       inName,
       '-t',
       String(dur),
+      ...(fadeOutFilter ? ['-af', fadeOutFilter] : []),
       '-ar',
       '44100',
       '-ac',

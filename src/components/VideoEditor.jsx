@@ -2434,6 +2434,26 @@ export default function VideoEditor() {
                           }
                         />
                       </div>
+                      <div className="range-row">
+                        <label>
+                          Fade Out{' '}
+                          <span className="time-badge">
+                            {fmt(clip.fadeOut || 0)}
+                          </span>
+                        </label>
+                        <input
+                          type="range"
+                          min="0"
+                          max="2"
+                          step="0.1"
+                          value={clip.fadeOut || 0}
+                          onChange={(e) =>
+                            updateClipById(clip.id, {
+                              fadeOut: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </div>
                       </>)}
                       <div className="clip-duration-info">
                         Timeline: {fmt(clip.timelineStart ?? 0)} • Duration:{' '}
