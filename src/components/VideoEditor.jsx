@@ -27,6 +27,7 @@ import {
   resolveDurationCommit,
   resolveStartCommit,
 } from '../utils/clipTimingInput.js';
+import { probeMediaDuration } from '../utils/mediaProbe.js';
 import {
   applyBrandToVideo,
   brandSettingsAffectExport,
@@ -722,27 +723,6 @@ export default function VideoEditor() {
   }, [loaded, setFFmpegLoaded]);
 
 
-  function probeMediaDuration(url, isVideo) {
-    return new Promise((resolve) => {
-      const probe = document.createElement(isVideo ? 'video' : 'audio');
-      probe.preload = 'metadata';
-      probe.src = url;
-
-      // No timeout here previously: if neither event ever fired, this
-      // promise never settled and the sequential import loop stalled
-      // on that file — every file after it silently never imported.
-      const timeout = setTimeout(() => finish(0), 10000);
-      const finish = (value) => {
-        clearTimeout(timeout);
-        resolve(value);
-        probe.remove();
-      };
-
-      probe.onloadedmetadata = () => finish(probe.duration || 0);
-      probe.onerror = () => finish(0);
-    });
-  }
-
   const importMediaFiles = useCallback(
     async (files, layerId, type) => {
       const isVideo = type === 'video';
@@ -755,8 +735,24 @@ export default function VideoEditor() {
         // a stall or throw mid-batch left the remaining files missing
         // with no message at all.
         try {
+          // A failed read must surface as a failed file, never as a
+          // zero-length clip: the duration probe resolves null when
+          // it cannot read the file (in a batch, some files' metadata
+          // loads fail under the media stack's load and used to come
+          // back as duration 0), and a zero-byte file has nothing to
+          // read at all. Both land in failedNames, which every caller
+          // reports by name.
+          if (f.size === 0) {
+            failedNames.push(f.name);
+            continue;
+          }
           const url = URL.createObjectURL(f);
           const clipDuration = await probeMediaDuration(url, isVideo);
+          if (clipDuration == null) {
+            URL.revokeObjectURL(url);
+            failedNames.push(f.name);
+            continue;
+          }
           const preview = await buildClipPreview(url, type, 0);
 
           addClip(layerId, {
