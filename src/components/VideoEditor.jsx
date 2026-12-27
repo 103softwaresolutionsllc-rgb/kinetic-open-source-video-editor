@@ -53,6 +53,12 @@ import {
   shouldEncodeClipAudio,
 } from '../utils/audioExportFilters.js';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts.js';
+import { isWebCodecsExportEnabled } from '../utils/featureFlags.js';
+import {
+  planWebCodecsExport,
+  exportWithWebCodecs,
+  WebCodecsFallbackError,
+} from '../utils/webcodecsExport.js';
 import {
   buildClipPreview,
   generateWaveformPreview,
@@ -1256,6 +1262,71 @@ export default function VideoEditor() {
   // ─────────────────────────────────────────────
   // Export Video with Settings, Presets, and Overlays
   // ─────────────────────────────────────────────
+  // WebCodecs export prototype — attempted only when the
+  // 'webcodecs-export' feature flag is on (OFF by default; see
+  // utils/featureFlags.js). Returns true when the export completed
+  // through the WebCodecs path. Every other outcome — the project or
+  // the browser is outside the prototype's scope, or the path fails
+  // mid-run — is an EXPLICIT fallback: the reason is logged and
+  // shown, and exportVideo continues with the standard FFmpeg.wasm
+  // pipeline. Nothing about the fallback is silent.
+  async function attemptWebCodecsExport(prototypeSettings) {
+    const plan = planWebCodecsExport({
+      clips: videoClips,
+      settings: prototypeSettings,
+      textOverlays,
+      brandSettings,
+      audioClips,
+    });
+    if (!plan.ok) {
+      console.warn(
+        `[webcodecs-export] Not used: ${plan.reason} — falling back to the standard export.`
+      );
+      setMessage(
+        `WebCodecs export not used (${plan.reason}) — using the standard export instead.`
+      );
+      return false;
+    }
+    try {
+      beginProgressRun();
+      const result = await exportWithWebCodecs({
+        clips: videoClips,
+        settings: prototypeSettings,
+        includeClipAudio: (clip) => shouldEncodeClipAudio(clip, layers),
+        onProgress: (ratio) => {
+          // The shared progress model advances by stage windows; a
+          // zero-span window at the current percentage moves the bar
+          // to exactly that point, and the run's high-water mark
+          // keeps it monotonic.
+          setProgressStage(Math.min(99, Math.round(ratio * 100)), 0);
+        },
+        onMessage: setMessage,
+      });
+      const data = new Uint8Array(await result.blob.arrayBuffer());
+      triggerDownload(data, 'kinetic-project.mp4', 'video/mp4');
+      completeProgress();
+      setMessage(
+        'Your downloads are ready! ' +
+          `(WebCodecs prototype export — ${result.videoCodec} video, ${result.audioCodec} audio.)`
+      );
+      return true;
+    } catch (err) {
+      endProgressRun();
+      const reason =
+        err instanceof WebCodecsFallbackError
+          ? err.reason
+          : `it failed (${err?.message || err})`;
+      console.warn(
+        `[webcodecs-export] Falling back to the standard export: ${reason}`,
+        err
+      );
+      setMessage(
+        `WebCodecs export not used (${reason}) — using the standard export instead.`
+      );
+      return false;
+    }
+  }
+
   async function exportVideo(settings = {}) {
     if (videoClips.length === 0) {
       alert('Add at least one clip first.');
@@ -1290,6 +1361,21 @@ export default function VideoEditor() {
     setIsExportingLocal(true);
 
     try {
+      // WebCodecs prototype (feature-flagged, off by default): with
+      // the flag on, try the fast path first. A completed WebCodecs
+      // export ends here; anything else falls through to the
+      // standard FFmpeg.wasm pipeline below, with the reason logged
+      // and shown by attemptWebCodecsExport.
+      if (format === 'mp4' && isWebCodecsExportEnabled()) {
+        const done = await attemptWebCodecsExport({
+          format,
+          resolution,
+          bitrate,
+          fps,
+        });
+        if (done) return;
+      }
+
       setMessage('Loading FFmpeg…');
       await load();
 
