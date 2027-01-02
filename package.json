@@ -12,6 +12,7 @@
     "dev": "vite",
     "build": "node --no-warnings node_modules/vite/bin/vite.js build",
     "preview": "vite preview",
+    "test": "node scripts/run-verify.mjs",
     "deploy": "vercel --prod"
   },
   "dependencies": {

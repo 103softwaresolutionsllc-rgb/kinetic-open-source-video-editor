@@ -18,7 +18,7 @@ Open the printed local URL. FFmpeg.wasm needs the COOP/COEP headers already set 
 1. Branch from `main`.
 2. Keep changes focused (one feature or fix per PR when possible).
 3. Do not add server-side uploads, analytics that send media, or shared project storage.
-4. Run `npm run build` before you open the PR.
+4. Run `npm run build` and `npm test` before you open the PR. CI runs both on every pull request.
 
 ## Product rules that should stay true
 
