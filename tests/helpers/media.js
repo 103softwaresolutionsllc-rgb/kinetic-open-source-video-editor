@@ -13,7 +13,7 @@ export function ensureFixture(name, ffmpegArgs) {
     encoding: 'utf8',
   });
   if (result.status !== 0) {
-    throw new Error(`ffmpeg failed for ${name}: ${result.stderr || result.stdout}`);
+    throw new Error(`ffmpeg failed for ${name}: ${result.stderr || result.error || result.status}`);
   }
   return path;
 }
@@ -35,9 +35,9 @@ export function makeSoakClip(seconds) {
   ]);
 }
 
-export function makeAudioClip() {
-  return ensureFixture('tone.wav', [
-    '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=3',
+export function makeAudioClip(name = 'tone.wav', seconds = 3, freq = 660) {
+  return ensureFixture(name, [
+    '-f', 'lavfi', '-i', `sine=frequency=${freq}:sample_rate=48000:duration=${seconds}`,
   ]);
 }
 
