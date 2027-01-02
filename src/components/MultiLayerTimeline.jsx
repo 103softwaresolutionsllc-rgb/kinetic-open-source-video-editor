@@ -14,10 +14,10 @@ import TimelineLayer from './TimelineLayer.jsx';
 import TimelinePlayhead from './TimelinePlayhead.jsx';
 import {
   clipTrimmedDuration,
-  clipTimelineEnd,
   projectDuration,
   parseClipDragId,
   resolveCrossLayerMove,
+  snapClipStartTime,
   VIDEO_LAYER_ID,
 } from '../utils/clipTimeline.js';
 
@@ -112,33 +112,8 @@ export default function MultiLayerTimeline({
   // playhead within a quarter second wins, for either the start or the end
   // edge of the dragged clip.
   const snapStartTime = useCallback(
-    (rawStart, draggedClip) => {
-      const threshold = 0.25;
-      const ownLength = clipTrimmedDuration(draggedClip);
-      let best = rawStart;
-      let bestDist = threshold;
-      const consider = (candidateStart) => {
-        const d = Math.abs(candidateStart - rawStart);
-        if (d < bestDist) {
-          bestDist = d;
-          best = candidateStart;
-        }
-      };
-      consider(currentTime);
-      consider(currentTime - ownLength);
-      for (const layer of layers) {
-        for (const other of layer.clips) {
-          if (other.id === draggedClip.id) continue;
-          const start = other.timelineStart ?? 0;
-          const end = clipTimelineEnd(other);
-          consider(start);
-          consider(end);
-          consider(start - ownLength);
-          consider(end - ownLength);
-        }
-      }
-      return Math.max(0, best);
-    },
+    (rawStart, draggedClip) =>
+      snapClipStartTime({ rawStart, draggedClip, layers, currentTime }),
     [layers, currentTime]
   );
 

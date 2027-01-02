@@ -12,6 +12,45 @@ export function clipTimelineEnd(clip) {
   return (clip.timelineStart ?? 0) + clipTrimmedDuration(clip);
 }
 
+/**
+ * Magnetic snap for a freely positioned clip. The nearest clip edge
+ * or the playhead within `threshold` seconds wins, for either the
+ * start or the end edge of the dragged clip. Used by timeline drags;
+ * typed inspector starts skip this on purpose.
+ */
+export function snapClipStartTime({
+  rawStart,
+  draggedClip,
+  layers,
+  currentTime = 0,
+  threshold = 0.25,
+}) {
+  const ownLength = clipTrimmedDuration(draggedClip);
+  let best = rawStart;
+  let bestDist = threshold;
+  const consider = (candidateStart) => {
+    const d = Math.abs(candidateStart - rawStart);
+    if (d < bestDist) {
+      bestDist = d;
+      best = candidateStart;
+    }
+  };
+  consider(currentTime);
+  consider(currentTime - ownLength);
+  for (const layer of layers) {
+    for (const other of layer.clips) {
+      if (other.id === draggedClip.id) continue;
+      const start = other.timelineStart ?? 0;
+      const end = clipTimelineEnd(other);
+      consider(start);
+      consider(end);
+      consider(start - ownLength);
+      consider(end - ownLength);
+    }
+  }
+  return Math.max(0, best);
+}
+
 export function sequenceDuration(clips) {
   if (!clips.length) return 0;
   return Math.max(...clips.map(clipTimelineEnd));
