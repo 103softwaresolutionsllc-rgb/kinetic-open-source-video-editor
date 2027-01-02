@@ -1295,9 +1295,9 @@ export default function VideoEditor() {
         includeClipAudio: (clip) => shouldEncodeClipAudio(clip, layers),
         remuxAac: async ({ videoMp4, wavBytes }) => {
           await load();
-          await ffmpeg.writeFile('wc-video.mp4', new Uint8Array(videoMp4));
-          await ffmpeg.writeFile('wc-audio.wav', new Uint8Array(wavBytes));
           try {
+            await ffmpeg.writeFile('wc-video.mp4', new Uint8Array(videoMp4));
+            await ffmpeg.writeFile('wc-audio.wav', new Uint8Array(wavBytes));
             await execWithTimeout(
               [
                 '-i', 'wc-video.mp4',
