@@ -4,7 +4,7 @@
 // Proves, in node, the decision logic around the flagged WebCodecs
 // export path (src/utils/webcodecsExport.js +
 // src/utils/featureFlags.js):
-//   1. The flag is OFF by default, a localStorage 'on'/'off' override
+//   1. The flag is ON by default, a localStorage 'on'/'off' override
 //      wins over the default, and an unrecognized override value
 //      falls back to the default (a flag read can never break or
 //      silently enable the export it gates).
@@ -51,14 +51,14 @@ const {
 } = await import('../src/utils/webcodecsExport.js');
 
 // 1. Flag semantics.
-assert.equal(WEBCODECS_EXPORT_DEFAULT, false, 'prototype flag must default OFF');
-assert.equal(isWebCodecsExportEnabled(), false, 'no override → default (off)');
+assert.equal(WEBCODECS_EXPORT_DEFAULT, true, 'WebCodecs export must default ON');
+assert.equal(isWebCodecsExportEnabled(), true, 'no override → default (on)');
 store.set('kinetic-flag-webcodecs-export', 'on');
 assert.equal(isWebCodecsExportEnabled(), true, "'on' override enables the flag");
 store.set('kinetic-flag-webcodecs-export', 'off');
 assert.equal(isWebCodecsExportEnabled(), false, "'off' override disables the flag");
 store.set('kinetic-flag-webcodecs-export', 'banana');
-assert.equal(isWebCodecsExportEnabled(), false, 'unrecognized override → default');
+assert.equal(isWebCodecsExportEnabled(), true, 'unrecognized override → default');
 store.delete('kinetic-flag-webcodecs-export');
 assert.equal(flagEnabled('some-other-flag', true), true, 'generic default honored');
 

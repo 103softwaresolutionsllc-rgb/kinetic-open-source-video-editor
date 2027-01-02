@@ -1262,14 +1262,14 @@ export default function VideoEditor() {
   // ─────────────────────────────────────────────
   // Export Video with Settings, Presets, and Overlays
   // ─────────────────────────────────────────────
-  // WebCodecs export prototype — attempted only when the
-  // 'webcodecs-export' feature flag is on (OFF by default; see
-  // utils/featureFlags.js). Returns true when the export completed
-  // through the WebCodecs path. Every other outcome — the project or
-  // the browser is outside the prototype's scope, or the path fails
-  // mid-run — is an EXPLICIT fallback: the reason is logged and
-  // shown, and exportVideo continues with the standard FFmpeg.wasm
-  // pipeline. Nothing about the fallback is silent.
+  // WebCodecs export — attempted when the 'webcodecs-export' feature
+  // flag is on (ON by default; see utils/featureFlags.js). Returns
+  // true when the export completed through the WebCodecs path. Every
+  // other outcome — the project or the browser is outside the
+  // supported scope, or the path fails mid-run — is an EXPLICIT
+  // fallback: the reason is logged and shown, and exportVideo
+  // continues with the standard FFmpeg.wasm pipeline. Nothing about
+  // the fallback is silent.
   async function attemptWebCodecsExport(prototypeSettings) {
     const plan = planWebCodecsExport({
       clips: videoClips,
@@ -1389,11 +1389,10 @@ export default function VideoEditor() {
     setIsExportingLocal(true);
 
     try {
-      // WebCodecs prototype (feature-flagged, off by default): with
-      // the flag on, try the fast path first. A completed WebCodecs
-      // export ends here; anything else falls through to the
-      // standard FFmpeg.wasm pipeline below, with the reason logged
-      // and shown by attemptWebCodecsExport.
+      // WebCodecs export (on by default): try the fast path first.
+      // A completed WebCodecs export ends here; anything else falls
+      // through to the standard FFmpeg.wasm pipeline below, with the
+      // reason logged and shown by attemptWebCodecsExport.
       if (format === 'mp4' && isWebCodecsExportEnabled()) {
         const done = await attemptWebCodecsExport({
           format,

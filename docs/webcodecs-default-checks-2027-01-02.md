@@ -2,7 +2,7 @@
 
 **Date:** 2027-01-02 · **Environment:** Playwright Chromium 161, Firefox 162, WebKit 27.2 on Linux x86_64.
 
-The WebCodecs exporter stays behind `kinetic-flag-webcodecs-export` until these checks pass. This report records the automated run.
+These checks were required before WebCodecs could become the default exporter. This report records the automated run. The default-on change is a separate follow-up.
 
 ## What changed for the checks
 
