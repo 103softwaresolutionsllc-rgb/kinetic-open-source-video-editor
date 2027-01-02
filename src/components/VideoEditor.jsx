@@ -1293,6 +1293,34 @@ export default function VideoEditor() {
         clips: videoClips,
         settings: prototypeSettings,
         includeClipAudio: (clip) => shouldEncodeClipAudio(clip, layers),
+        remuxAac: async ({ videoMp4, wavBytes }) => {
+          await load();
+          await ffmpeg.writeFile('wc-video.mp4', new Uint8Array(videoMp4));
+          await ffmpeg.writeFile('wc-audio.wav', new Uint8Array(wavBytes));
+          try {
+            await execWithTimeout(
+              [
+                '-i', 'wc-video.mp4',
+                '-i', 'wc-audio.wav',
+                '-c:v', 'copy',
+                '-c:a', 'aac',
+                '-b:a', '128k',
+                '-ac', '2',
+                '-ar', '48000',
+                '-shortest',
+                '-movflags', '+faststart',
+                'wc-out.mp4',
+              ],
+              stageTimeoutMs(videoClips.reduce((n, clip) => n + (clip.duration || 0), 0)),
+              'AAC remux'
+            );
+            return new Uint8Array(await ffmpeg.readFile('wc-out.mp4'));
+          } finally {
+            await deleteExportFile('wc-video.mp4');
+            await deleteExportFile('wc-audio.wav');
+            await deleteExportFile('wc-out.mp4');
+          }
+        },
         onProgress: (ratio) => {
           // The shared progress model advances by stage windows; a
           // zero-span window at the current percentage moves the bar
