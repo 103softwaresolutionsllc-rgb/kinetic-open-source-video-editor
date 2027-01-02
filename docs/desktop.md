@@ -39,3 +39,4 @@ CI builds unsigned artifacts for Windows, macOS, and Linux. Download them from t
 
 - The desktop window loads the built `dist/` files. FFmpeg.wasm still loads its core from the same CDN the web app uses, so the first export needs network access unless that core is cached.
 - Cross-origin isolation headers are set in both Vite and `src-tauri/tauri.conf.json`.
+- The desktop CSP `connect-src` allows `'self'` and `blob:` so font, LUT, overlay, sound, waveform, and brand-logo fetches keep working inside the packaged app.
