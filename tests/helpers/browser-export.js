@@ -62,22 +62,32 @@ export async function exportClipInPage(page, { bytesBase64, name, duration, sett
             wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`, 'application/wasm'),
           });
         }
-        await ffmpeg.writeFile('wc-video.mp4', new Uint8Array(videoMp4));
-        await ffmpeg.writeFile('wc-audio.wav', new Uint8Array(wavBytes));
-        const exit = await ffmpeg.exec([
-          '-i', 'wc-video.mp4',
-          '-i', 'wc-audio.wav',
-          '-c:v', 'copy',
-          '-c:a', 'aac',
-          '-b:a', '128k',
-          '-ac', '2',
-          '-ar', '48000',
-          '-shortest',
-          '-movflags', '+faststart',
-          'wc-out.mp4',
-        ]);
-        if (exit !== 0) throw new Error(`AAC remux failed with exit ${exit}`);
-        return new Uint8Array(await ffmpeg.readFile('wc-out.mp4'));
+        try {
+          await ffmpeg.writeFile('wc-video.mp4', new Uint8Array(videoMp4));
+          await ffmpeg.writeFile('wc-audio.wav', new Uint8Array(wavBytes));
+          const exit = await ffmpeg.exec([
+            '-i', 'wc-video.mp4',
+            '-i', 'wc-audio.wav',
+            '-c:v', 'copy',
+            '-c:a', 'aac',
+            '-b:a', '128k',
+            '-ac', '2',
+            '-ar', '48000',
+            '-shortest',
+            '-movflags', '+faststart',
+            'wc-out.mp4',
+          ]);
+          if (exit !== 0) throw new Error(`AAC remux failed with exit ${exit}`);
+          return new Uint8Array(await ffmpeg.readFile('wc-out.mp4'));
+        } finally {
+          for (const name of ['wc-video.mp4', 'wc-audio.wav', 'wc-out.mp4']) {
+            try {
+              await ffmpeg.deleteFile(name);
+            } catch {
+              // The write may have failed before the file existed.
+            }
+          }
+        }
       }
 
       try {
