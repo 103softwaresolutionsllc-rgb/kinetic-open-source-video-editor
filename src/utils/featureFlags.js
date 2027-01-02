@@ -32,12 +32,13 @@ export function flagEnabled(name, defaultValue) {
   return override !== null ? override : defaultValue;
 }
 
-// WebCodecs export prototype (src/utils/webcodecsExport.js): an
-// alternative MP4 export path built on VideoEncoder/VideoDecoder.
-// OFF by default — with the flag off, export is exactly the existing
-// FFmpeg.wasm pipeline. See the module header there for the fallback
-// rules when the flag is on but the path cannot run.
-export const WEBCODECS_EXPORT_DEFAULT = false;
+// WebCodecs export (src/utils/webcodecsExport.js): the default MP4
+// export path, built on VideoEncoder/VideoDecoder. Eligible projects
+// try this path first. Anything outside its scope, or a browser that
+// cannot run it, falls back to FFmpeg.wasm. Set
+// localStorage 'kinetic-flag-webcodecs-export' to 'off' to keep the
+// old FFmpeg-only behavior.
+export const WEBCODECS_EXPORT_DEFAULT = true;
 
 export function isWebCodecsExportEnabled() {
   return flagEnabled('webcodecs-export', WEBCODECS_EXPORT_DEFAULT);

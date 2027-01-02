@@ -1,5 +1,6 @@
-// WebCodecs export path — PROTOTYPE, behind the 'webcodecs-export'
-// feature flag (src/utils/featureFlags.js, OFF by default).
+// WebCodecs export path — the default MP4 exporter, behind the
+// 'webcodecs-export' feature flag (src/utils/featureFlags.js, ON by
+// default). FFmpeg.wasm remains the fallback.
 //
 // What it does: renders an MP4 export without FFmpeg.wasm. Each clip
 // is demuxed with mp4box and decoded with VideoDecoder; frames are
