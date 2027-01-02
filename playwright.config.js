@@ -14,6 +14,7 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:5173',
     headless: true,
     acceptDownloads: true,
+    viewport: { width: 1440, height: 1280 },
   },
   webServer: {
     command: 'npm run dev -- --host 127.0.0.1 --port 5173',
