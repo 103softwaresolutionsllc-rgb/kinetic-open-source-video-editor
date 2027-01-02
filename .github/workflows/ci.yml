@@ -21,6 +21,22 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm test
 
+  webcodecs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npx playwright test tests/webcodecs.spec.js
+        env:
+          KINETIC_SOAK_SECONDS: 600
+
   audio-drag:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -33,4 +49,4 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: npx playwright test tests/audio-drag.spec.js
+      - run: npx playwright test tests/audio-drag.spec.js --project=chromium
