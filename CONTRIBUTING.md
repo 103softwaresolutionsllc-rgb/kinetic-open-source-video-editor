@@ -13,6 +13,8 @@ npm run dev
 
 Open the printed local URL. FFmpeg.wasm needs the COOP/COEP headers already set in `vite.config.js`.
 
+`npm test` also needs the system `ffmpeg` and `ffprobe` binaries on `PATH`. On Debian/Ubuntu: `sudo apt-get install ffmpeg`.
+
 ## Pull requests
 
 1. Branch from `main`.
