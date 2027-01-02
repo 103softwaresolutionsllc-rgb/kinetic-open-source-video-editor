@@ -14,6 +14,7 @@
     "preview": "vite preview",
     "test": "node scripts/run-verify.mjs",
     "test:webcodecs": "playwright test tests/webcodecs.spec.js",
+    "test:audio-drag": "playwright test tests/audio-drag.spec.js --project=chromium",
     "deploy": "vercel --prod"
   },
   "dependencies": {

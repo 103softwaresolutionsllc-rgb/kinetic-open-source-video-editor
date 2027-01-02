@@ -125,6 +125,7 @@ kinetic-open-source-video-editor/
 ### Prerequisites
 - Node.js 16+
 - npm or yarn
+- System `ffmpeg` / `ffprobe` on `PATH` for `npm test`
 
 ### Installation
 ```bash
