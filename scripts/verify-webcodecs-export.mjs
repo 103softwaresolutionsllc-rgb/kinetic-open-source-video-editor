@@ -41,9 +41,14 @@ const {
   isWebCodecsExportEnabled,
   WEBCODECS_EXPORT_DEFAULT,
 } = await import('../src/utils/featureFlags.js');
-const { planWebCodecsExport, WebCodecsFallbackError } = await import(
-  '../src/utils/webcodecsExport.js'
-);
+const {
+  planWebCodecsExport,
+  WebCodecsFallbackError,
+  mixToWav,
+  audioEncoderCandidates,
+  webCodecsVideoEncodeLikelySafe,
+  isLinuxAppleWebKit,
+} = await import('../src/utils/webcodecsExport.js');
 
 // 1. Flag semantics.
 assert.equal(WEBCODECS_EXPORT_DEFAULT, false, 'prototype flag must default OFF');
@@ -111,5 +116,35 @@ assert.match(reasonFor([]), /no video clips/);
 const err = new WebCodecsFallbackError('some reason');
 assert.equal(err.reason, 'some reason');
 assert.equal(err.message, 'some reason');
+
+// AAC is the only WebCodecs audio candidate; Opus is diagnostic-only.
+const audioCands = audioEncoderCandidates({ sampleRate: 48000 });
+assert.equal(audioCands.length, 1);
+assert.equal(audioCands[0].config.codec, 'mp4a.40.2');
+assert.equal(audioCands[0].muxerCodec, 'aac');
+
+// mixToWav writes a PCM16 stereo WAV header and the expected byte length.
+const wav = mixToWav([new Float32Array([0, 0.5]), new Float32Array([0, -0.5])], 48000);
+assert.equal(String.fromCharCode(...wav.subarray(0, 4)), 'RIFF');
+assert.equal(String.fromCharCode(...wav.subarray(8, 12)), 'WAVE');
+assert.equal(wav.byteLength, 44 + 2 * 2 * 2);
+
+// Node has no VideoEncoder, so the safe-encode probe is false and an
+// eligible project still fails at the capability check.
+assert.equal(webCodecsVideoEncodeLikelySafe(), false);
+assert.equal(
+  isLinuxAppleWebKit({ vendor: 'Apple Computer, Inc.', platform: 'Linux x86_64' }),
+  true,
+  'Linux Apple WebKit must be detected without calling VideoEncoder'
+);
+assert.equal(
+  isLinuxAppleWebKit({ vendor: 'Apple Computer, Inc.', platform: 'MacIntel' }),
+  false,
+  'desktop Safari is not the Linux WebKit port'
+);
+assert.equal(
+  isLinuxAppleWebKit({ vendor: 'Google Inc.', platform: 'Linux x86_64' }),
+  false
+);
 
 console.log('verify-webcodecs-export: all checks passed');

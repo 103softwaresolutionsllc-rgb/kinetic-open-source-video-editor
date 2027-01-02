@@ -9,7 +9,11 @@
 // to MP4 with mp4-muxer. Clip audio is decoded with Web Audio
 // (decodeAudioData), mixed to one stereo track offline — trims,
 // volume, fades and transition crossfades applied sample by sample —
-// and encoded with AudioEncoder (AAC where supported, else Opus).
+// and encoded as AAC. When the browser's AudioEncoder can produce
+// AAC, that encoder is used directly. When it cannot (desktop Chrome
+// and Firefox on Linux currently offer Opus only), the mix is written
+// as WAV and remuxed to AAC with FFmpeg.wasm so the MP4 still carries
+// AAC audio. Opus-in-MP4 is not used.
 //
 // Supported scope (anything else falls back, see below):
 //   - MP4 output at the requested resolution / fps / bitrate
@@ -18,17 +22,18 @@
 //   - hard cuts, crossfade and dip-to-black boundary transitions
 //   - per-clip trims, volume, and fade-in / fade-out
 //
-// Fallback rules — the FFmpeg.wasm export remains the default and
-// the safety net. planWebCodecsExport() rejects a project up front,
-// and exportWithWebCodecs() throws WebCodecsFallbackError, whenever
+// Fallback rules — the FFmpeg.wasm export remains the safety net.
+// planWebCodecsExport() rejects a project up front, and
+// exportWithWebCodecs() throws WebCodecsFallbackError, whenever
 // the prototype cannot handle something: a non-MP4 format, text
 // overlays, brand-kit settings, separate audio tracks, cropped or
 // graded/effected clips, wipe transitions, an input codec outside
-// the list above, or a browser without the needed WebCodecs encoders
-// (Firefox Android, older Safari, …). The caller (VideoEditor) logs
-// and displays the reason and runs the standard export instead — a
-// fallback is always explicit, never a silent failure or a quietly
-// different file.
+// the list above, or a browser without a usable WebCodecs video
+// encoder (Firefox Android, older Safari, Linux WebKit ports whose
+// VideoEncoder.configure crashes the page, …). The caller
+// (VideoEditor) logs and displays the reason and runs the standard
+// export instead — a fallback is always explicit, never a silent
+// failure or a quietly different file.
 
 import { fetchFile } from '@ffmpeg/util';
 import { createFile, DataStream } from 'mp4box';
@@ -98,14 +103,39 @@ export function planWebCodecsExport({
       return no(`${t.type} transitions are not supported by the WebCodecs prototype yet`);
     }
   }
+  if (!webCodecsVideoEncodeLikelySafe()) {
+    return no('WebCodecs is not available in this browser');
+  }
+  return { ok: true };
+}
+
+// True when this page can attempt VideoEncoder without a known
+// crash. Playwright's Linux WebKit (and the GTK WebKit port) expose
+// VideoEncoder, but configure() kills the page, so those sessions
+// must take the FFmpeg.wasm fallback instead of probing. Real Safari
+// platforms report MacIntel, iPhone, or iPad — not Linux.
+export function isLinuxAppleWebKit(
+  nav = typeof navigator === 'undefined' ? null : navigator
+) {
+  const vendor = nav?.vendor || '';
+  const platform = nav?.platform || '';
+  return /Apple/i.test(vendor) && /Linux/i.test(platform);
+}
+
+export function webCodecsVideoEncodeLikelySafe(
+  nav = typeof navigator === 'undefined' ? null : navigator
+) {
   if (
     typeof VideoEncoder === 'undefined' ||
     typeof VideoDecoder === 'undefined' ||
     typeof EncodedVideoChunk === 'undefined'
   ) {
-    return no('WebCodecs is not available in this browser');
+    return false;
   }
-  return { ok: true };
+  if (isLinuxAppleWebKit(nav)) {
+    return false;
+  }
+  return true;
 }
 
 // Candidate encoder configurations, in preference order. Probed
@@ -124,10 +154,47 @@ export function videoEncoderCandidates({ width, height, fps, bitrate }) {
 
 export function audioEncoderCandidates({ sampleRate }) {
   const base = { sampleRate, numberOfChannels: 2, bitrate: 128_000 };
+  // AAC only. Opus-in-MP4 plays in some browsers but is not a
+  // substitute for the AAC track the FFmpeg.wasm exporter writes.
   return [
     { config: { codec: 'mp4a.40.2', ...base }, muxerCodec: 'aac', label: 'AAC-LC' },
-    { config: { codec: 'opus', ...base }, muxerCodec: 'opus', label: 'Opus' },
   ];
+}
+
+// PCM16 stereo WAV of a planar float mix. Used when the browser
+// cannot AAC-encode and FFmpeg.wasm remuxes the soundtrack instead.
+export function mixToWav(mix, sampleRate) {
+  const numChannels = 2;
+  const numFrames = mix[0].length;
+  const bytesPerSample = 2;
+  const dataSize = numFrames * numChannels * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
+  view.setUint16(32, numChannels * bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+  let offset = 44;
+  for (let i = 0; i < numFrames; i++) {
+    for (let c = 0; c < numChannels; c++) {
+      const sample = Math.max(-1, Math.min(1, mix[c][i] || 0));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Uint8Array(buffer);
 }
 
 // Probe the browser for the encoders an export at these settings
@@ -164,6 +231,26 @@ export async function probeWebCodecsEncoders({ width, height, fps, bitrate, samp
       probes.push({ kind: 'audio', codec: cand.config.codec, supported });
       if (supported && !audio) audio = cand;
     }
+  } else {
+    probes.push({ kind: 'audio', codec: 'mp4a.40.2', supported: false });
+  }
+  // Diagnostic only: older prototypes treated Opus as a second
+  // choice. The exporter no longer muxes Opus, but the probe still
+  // records whether the browser offered it.
+  if (typeof AudioEncoder !== 'undefined') {
+    let opusSupported = false;
+    try {
+      const res = await AudioEncoder.isConfigSupported({
+        codec: 'opus',
+        sampleRate,
+        numberOfChannels: 2,
+        bitrate: 128_000,
+      });
+      opusSupported = !!res.supported;
+    } catch {
+      opusSupported = false;
+    }
+    probes.push({ kind: 'audio', codec: 'opus', supported: opusSupported });
   }
   return { video, audio, probes };
 }
@@ -594,7 +681,11 @@ export async function exportWithWebCodecs({
   includeClipAudio = () => true,
   onProgress = null,
   onMessage = null,
+  remuxAac = null,
 }) {
+  if (!webCodecsVideoEncodeLikelySafe()) {
+    throw fallback('WebCodecs is not available in this browser');
+  }
   const [widthStr, heightStr] = String(settings.resolution || '1920x1080').split('x');
   const width = Math.max(2, Math.round(Number(widthStr) / 2) * 2 || 1920);
   const height = Math.max(2, Math.round(Number(heightStr) / 2) * 2 || 1080);
@@ -607,10 +698,12 @@ export async function exportWithWebCodecs({
     const tried = probe.probes.filter((p) => p.kind === 'video').map((p) => p.codec).join(', ');
     throw fallback(`no WebCodecs video encoder supports ${width}x${height} H.264/VP9 here (probed: ${tried || 'none'})`);
   }
-  if (!probe.audio) {
-    throw fallback('no WebCodecs audio encoder supports AAC or Opus here');
+  const nativeAac = !!probe.audio;
+  if (!nativeAac && typeof remuxAac !== 'function') {
+    throw fallback('AAC audio encode is not available in this browser');
   }
-  onMessage?.(`Exporting with the WebCodecs prototype (${probe.video.label} + ${probe.audio.label})…`);
+  const audioLabel = nativeAac ? probe.audio.label : 'AAC-LC (FFmpeg.wasm remux)';
+  onMessage?.(`Exporting with the WebCodecs prototype (${probe.video.label} + ${audioLabel})…`);
 
   const { segments, totalDuration } = buildRenderSegments(clips);
   if (!(totalDuration > 0)) throw fallback('the project timeline is empty');
@@ -667,7 +760,9 @@ export async function exportWithWebCodecs({
   const muxer = new Muxer({
     target,
     video: { codec: probe.video.muxerCodec, width, height },
-    audio: { codec: probe.audio.muxerCodec, numberOfChannels: 2, sampleRate },
+    ...(nativeAac
+      ? { audio: { codec: probe.audio.muxerCodec, numberOfChannels: 2, sampleRate } }
+      : {}),
     fastStart: 'in-memory',
     firstTimestampBehavior: 'cross-track-offset',
   });
@@ -762,21 +857,44 @@ export async function exportWithWebCodecs({
     );
   }
   const mix = buildAudioMix({ clips, segments, decodedAudio, totalDuration, sampleRate });
-  await encodeAudioMix({
-    mix,
-    sampleRate,
-    encoderChoice: probe.audio,
-    muxer,
-    onProgress: (r) => onProgress?.(0.85 + r * 0.14),
-  });
+  if (nativeAac) {
+    await encodeAudioMix({
+      mix,
+      sampleRate,
+      encoderChoice: probe.audio,
+      muxer,
+      onProgress: (r) => onProgress?.(0.85 + r * 0.14),
+    });
+    muxer.finalize();
+    onProgress?.(1);
+    const blob = new Blob([target.buffer], { type: 'video/mp4' });
+    return {
+      blob,
+      videoCodec: probe.video.label,
+      audioCodec: probe.audio.label,
+      durationSeconds: totalDuration,
+      probes: probe.probes,
+    };
+  }
 
   muxer.finalize();
+  onProgress?.(0.9);
+  onMessage?.('Encoding AAC audio with FFmpeg.wasm…');
+  const wavBytes = mixToWav(mix, sampleRate);
+  const remuxed = await remuxAac({
+    videoMp4: new Uint8Array(target.buffer),
+    wavBytes,
+    sampleRate,
+    durationSeconds: totalDuration,
+  });
   onProgress?.(1);
-  const blob = new Blob([target.buffer], { type: 'video/mp4' });
+  const blob = remuxed instanceof Blob
+    ? remuxed
+    : new Blob([remuxed], { type: 'video/mp4' });
   return {
     blob,
     videoCodec: probe.video.label,
-    audioCodec: probe.audio.label,
+    audioCodec: audioLabel,
     durationSeconds: totalDuration,
     probes: probe.probes,
   };
