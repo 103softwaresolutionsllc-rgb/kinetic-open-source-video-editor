@@ -138,7 +138,11 @@ npm install
 npm run dev    # Start development server
 npm run build  # Production build
 npm run preview # Preview production build
+npm test       # Node verification harnesses
 ```
+
+Desktop packages (Tauri v2, unsigned): see [docs/desktop.md](docs/desktop.md).
+
 
 ## 🌐 Deployment
 

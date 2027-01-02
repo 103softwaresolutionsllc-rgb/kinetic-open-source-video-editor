@@ -13,6 +13,9 @@
     "build": "node --no-warnings node_modules/vite/bin/vite.js build",
     "preview": "vite preview",
     "test": "node scripts/run-verify.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
     "deploy": "vercel --prod"
   },
   "dependencies": {
@@ -34,6 +37,7 @@
     "wavesurfer.js": "^7.11.1"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@vitejs/plugin-react": "^4.3.2",
     "vite": "^5.2.0"
   }
