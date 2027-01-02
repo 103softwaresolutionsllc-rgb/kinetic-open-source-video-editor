@@ -6,6 +6,12 @@ node_modules/.vite/
 dist/
 build/
 
+# Test artifacts
+tests/fixtures/
+tests/results/
+playwright-report/
+test-results/
+
 # Environment
 .env*.local
 
