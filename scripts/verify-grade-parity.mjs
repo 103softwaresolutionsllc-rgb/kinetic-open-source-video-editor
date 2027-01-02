@@ -68,8 +68,16 @@ function runFfmpeg(pixels, w, h, vf) {
   if (vf) args.push('-vf', vf);
   args.push('-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1');
   const r = spawnSync('ffmpeg', args, { input, maxBuffer: 1 << 26 });
-  if (r.status !== 0) {
-    throw new Error(`ffmpeg failed for vf="${vf}": ${r.stderr.toString()}`);
+  if (r.error || r.status !== 0) {
+    const detail = r.error
+      ? r.error.code === 'ENOENT'
+        ? 'ffmpeg is not installed or not on PATH'
+        : r.error.message
+      : (r.stderr?.toString() || `ffmpeg exited with status ${r.status}`);
+    throw new Error(`ffmpeg failed for vf="${vf}": ${detail}`);
+  }
+  if (!r.stdout) {
+    throw new Error(`ffmpeg produced no output for vf="${vf}"`);
   }
   const out = [];
   for (let i = 0; i < r.stdout.length; i += 3) {
